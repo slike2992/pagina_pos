@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
-import { readProductionRegistrationDocuments, SIGNUP_PRODUCTION_VERSION } from '../src/lib/registration-legal.ts';
+import { readCurrentRegistrationDocuments } from '../src/lib/current-legal.ts';
+import { CURRENT_SIGNUP_PRODUCTION_VERSION as SIGNUP_PRODUCTION_VERSION, CURRENT_SIGNUP_QA_VERSION } from '../src/lib/contact-legal-versions.ts';
 
 const helperSource = await readFile(new URL('../src/lib/form-feedback.ts', import.meta.url), 'utf8');
 const registration = await readFile(new URL('../src/pages/registro/index.astro', import.meta.url), 'utf8');
@@ -251,7 +252,7 @@ test('disabling an invalid control clears its feedback on validation', () => {
 });
 
 async function signup({ ready = true, initialStorage = [], blockedStorage = false, transport, catalog, dev = false,
-  production = false, origin = 'https://web.example.invalid', documents = [
+  production = false, contactQa = false, origin = 'https://web.example.invalid', documents = [
   { type: 'terms', version: '2026-09-01', contentUrl: '/legal/terminos' },
   { type: 'privacy', version: '2026-09-01', contentUrl: '/legal/privacidad' },
 ] } = {}) {
@@ -265,6 +266,7 @@ async function signup({ ready = true, initialStorage = [], blockedStorage = fals
   ]);
   page.form.dataset.apiUrl = 'https://api.example.invalid';
   if (production) page.form.dataset.productionLegalVersion = SIGNUP_PRODUCTION_VERSION;
+  if (contactQa) page.form.dataset.contactLegalVersion = CURRENT_SIGNUP_QA_VERSION;
   page.form.id = 'signup-form';
   const phoneHelp = new page.Element('p'); phoneHelp.id = 'phone-help'; phoneHelp.className = 'status';
   phoneHelp.textContent = 'Incluye el indicativo de país; dar tu teléfono no autoriza WhatsApp.';
@@ -277,7 +279,7 @@ async function signup({ ready = true, initialStorage = [], blockedStorage = fals
   let now = Date.parse('2030-01-01T00:00:00Z');
   let sequence = 0;
   Object.assign(page.context, {
-    bindFormFeedback: page.bind, URL, URLSearchParams, readProductionRegistrationDocuments,
+    bindFormFeedback: page.bind, URL, URLSearchParams, readCurrentRegistrationDocuments,
     location: { origin, search: '' },
     Date: class extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } },
     window: {
@@ -349,10 +351,11 @@ test('production registration consumes only its exact server catalog and sends t
   assert.equal(body.legalAcceptance.termsVersion,SIGNUP_PRODUCTION_VERSION);
   assert.equal(body.legalAcceptance.privacyVersion,SIGNUP_PRODUCTION_VERSION);
 });
-for(const kind of ['qa-version','qa-url','external-url','duplicate','wrong-host'])test(`production registration fails closed for ${kind}`,async()=>{
+for(const kind of ['qa-version','qa-url','external-url','duplicate','wrong-host','archived-version'])test(`production registration fails closed for ${kind}`,async()=>{
   const documents=['terms','privacy'].map(type=>({type,version:SIGNUP_PRODUCTION_VERSION,
     contentUrl:`/legal/versiones/${SIGNUP_PRODUCTION_VERSION}/${type==='terms'?'terminos':'privacidad'}/`}));
   if(kind==='qa-version')documents[0].version='2026-11-28-prueba-minima-qa';
+  if(kind==='archived-version')for(const document of documents) { document.version='2026-11-28-registro-prod'; document.contentUrl=document.contentUrl.replace(SIGNUP_PRODUCTION_VERSION,document.version); }
   if(kind==='qa-url')documents[1].contentUrl='https://staging.cripton.com.co/legal/privacidad/';
   if(kind==='external-url')documents[1].contentUrl='https://evil.invalid/legal/privacidad/';
   if(kind==='duplicate')documents[1]={...documents[0]};
@@ -742,4 +745,13 @@ test('password setup keeps explicit API rejection messages separate from unconfi
     assert.equal(page.status.dataset.state, 'error'); assert.equal(page.calls.length, 1);
     assert.equal(page.button.disabled, false);
   }
+});
+
+for (const archived of [false,true]) test(`contact QA registration validates its server catalog (archived=${archived})`, async () => {
+  const version=archived ? '2026-11-28-prueba-minima-qa' : CURRENT_SIGNUP_QA_VERSION;
+  const documents=['terms','privacy'].map(type=>({type,version,contentUrl:`/legal/versiones/${version}/${type==='terms'?'terminos':'privacidad'}/`}));
+  const page=await signup({contactQa:true,origin:'https://staging.cripton.com.co',documents});
+  assert.equal(page.legal.disabled,archived);page.legal.checked=true;
+  await page.form.emit('submit');assert.equal(page.posts().length,archived ? 0 : 1);
+  if(!archived)assert.equal(JSON.parse(page.posts()[0].options.body).legalAcceptance.termsVersion,version);
 });

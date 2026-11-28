@@ -1,3 +1,7 @@
+> Antecedente de la primera selección productiva: sus fuentes, hashes y QA se conservan.
+> Para preparar un build actual usar [la revisión de contacto](LEGAL_CONTACT_2026-11-28.md).
+> El selector `2026-11-28-registro-prod` está archivado y el build activo lo rechaza.
+
 # Selección legal productiva — 28 de noviembre de 2026
 
 Checkout propio `pos_saas/artifacts/web-production-20261128`, rama

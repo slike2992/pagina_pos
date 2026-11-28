@@ -2,6 +2,9 @@
 
 ## Desarrollo vigente
 
+- [Contacto oficial y revisión legal](LEGAL_CONTACT_2026-11-28.md): perfiles actuales
+  de staging/producción, fuentes exactas, preservación histórica y límites de QA.
+
 - [Selección legal productiva](LEGAL_PRODUCTION_2026-11-28.md): fuentes SaaS
   exactas, perfil de build, aislamiento de staging, pruebas y preview local.
 

@@ -1,5 +1,32 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-28 — Contacto oficial y versiones legales nuevas
+
+- Contacto oficial +573124433217, display +57 3124433217. Fallback, tel, WhatsApp,
+  formulario, CI y entorno de ejemplo coinciden; override ajeno detiene el build.
+- Cuatro paquetes exactos suministrados por Main desde SaaS, sin edición Web:
+  contratos `2026-11-28-contacto-{qa,prod}` y registro
+  `2026-11-28-contacto-reg-{qa,prod}`. Nuevas rutas y librería reutilizan render,
+  validador y `signupLegalDigest`; conservan tres documentos, DPA, ANS y cinco
+  declaraciones. Paquetes/librerías/rutas/exports anteriores siguen intactos.
+- Selección activa coherente en registro, Mi cuenta, pie, centro legal, cookies
+  y ConsentPanel; registro valida catálogo nuevo por perfil y Mi cuenta su hash.
+  El build activo rechaza el selector productivo archivado. Las constancias
+  previas se consultan con su evidencia original sin otra aceptación.
+- Consumidores: API/catálogo legal/contrato por empresa y manifiesto/verificador
+  conjunto. SaaS decide adopción, compatibilidad y acceso; Main mantiene los
+  pins/operador y la publicación nativa. Mismos endpoints/payloads; sin SQL,
+  migración, SaaS/POS/admin/worker ni política de cobro modificados desde Web.
+- Borrador24 proyecta el nuevo contacto sin reescribir PDF/manifest anteriores;
+  la prueba conserva el hash histórico revirtiendo sólo el cambio del teléfono.
+  Evidencia histórica y paquetes anteriores inmutables. Las notas comerciales
+  distinguen el contacto validado entonces del actual, sin falsear el recibo22.
+- Node24.22.1/pnpm11.25.0: check98 sin incidencias, builds staging38/prod32 páginas,
+  suites777/777 por perfil y navegador local staging/producción. No acredita publicación,
+  aceptación API/SQL, proveedor, envío, pago o emisión fiscal. Detalles y huellas:
+  [revisión de contacto](LEGAL_CONTACT_2026-11-28.md). Sin commit, push o VM.
+
+
 ## 2026-11-28 — Protección remota efectiva de main web
 
 - GitHub aceptó y devolvió la política de `main`: checks staging/producción

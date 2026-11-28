@@ -33,9 +33,10 @@ posterior.
 
 ## Pendientes antes de producción
 
-WhatsApp quedó confirmado el 22 de noviembre de 2026: +57 321 959 7077,
-predeterminado en la portada y el formulario, con override opcional mediante
-`PUBLIC_WHATSAPP_NUMBER`. Su destino se comprobó en Codex sin enviar mensajes.
+La validación del 22 de noviembre usó el contacto vigente entonces; consultar
+el recibo original. Desde el 28 de noviembre el contacto oficial es
++57 3124433217. Portada y formulario comparten ese destino;
+`PUBLIC_WHATSAPP_NUMBER` debe coincidir con el número oficial.
 
 1. Confirmar precios, impuestos, términos del servicio y alcance de implementación.
 2. Configurar dominio público para convertir `og:image` y canonical en URLs absolutas.

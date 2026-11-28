@@ -4,24 +4,28 @@
 integración web y `develop` separados de `main`, que sigue como base histórica.
 Git y CI no despliegan ni abren producción automáticamente.
 
-Selección legal productiva preparada en [alcance y QA](docs/LEGAL_PRODUCTION_2026-11-28.md).
-`PUBLIC_REGISTRATION_LEGAL_VERSION=2026-11-28-registro-prod` exige
+Revisión de contacto vigente: [fuentes, perfiles y validación](docs/LEGAL_CONTACT_2026-11-28.md).
+El teléfono oficial es +57 3124433217 (`+573124433217`). Staging selecciona
+`2026-11-28-contacto-reg-qa`; producción `2026-11-28-contacto-reg-prod`, con
+contratos `2026-11-28-contacto-qa` y `2026-11-28-contacto-prod`. El selector
+productivo anterior queda archivado y el build activo lo rechaza. Las rutas,
+paquetes y hashes anteriores se conservan. Un override WhatsApp debe coincidir
+con el número oficial. La publicación/adopción y el manifiesto conjunto son de Main.
+
+`PUBLIC_REGISTRATION_LEGAL_VERSION=2026-11-28-contacto-reg-prod` exige
 `PUBLIC_SITE_URL=https://cripton.com.co` o `https://www.cripton.com.co`,
 `PUBLIC_SAAS_API_URL=https://api.cripton.com.co` y
 `PUBLIC_POS_URL=https://pos.cripton.com.co`. El build rechaza combinaciones con
-staging, hosts ajenos, endpoints ausentes y variantes no autorizadas. Las copias
-productivas son exactas del SaaS `5bd50d0`: registro `2026-11-28-registro-prod`
-y contrato `2026-11-28-minimo-prod`, con seis vistas públicas, incluido el ANS.
-Centro legal, registro, pie, cookies y consentimiento comparten la selección.
-El formulario no habilita registro con un catálogo QA/legacy/ajeno; Mi cuenta
-rechaza identidades contractuales discordantes. La API conserva la autoridad
+staging, hosts ajenos y endpoints ausentes. Centro legal, registro, Mi cuenta,
+pie, cookies y consentimiento comparten selección. La API conserva la autoridad
 sobre adopción, aceptación y acceso. Cookies mantiene su versión independiente.
-Sin selector se conserva09-01; los selectores y fuentes de staging anteriores
-permanecen independientes. Preparación local: no publica, adopta condiciones,
-registra clientes ni acredita admisión, Wompi o emisión fiscal productiva.
-QA local: producción y staging753/753 cada uno, check90 sin incidencias y
-builds26/32 páginas en salidas separadas. Preview del HTML productivo propio:
-`http://127.0.0.1:44365/legal/`, sin callback API ni aceptación real.
+Sin selector se conserva09-01; los selectores históricos QA siguen disponibles.
+
+QA local actual con Node24.22.1: check98 sin incidencias, staging y producción
+777/777 pruebas por perfil, builds38/32 páginas separados y navegador local de
+ambos perfiles. Esto no acredita publicación, adopción, registro integrado,
+pago, correo ni emisión fiscal. La primera selección productiva y sus hashes
+permanecen documentados como [antecedente histórico](docs/LEGAL_PRODUCTION_2026-11-28.md).
 
 Recuperación de pagos al contratar la prueba:Mi cuenta distingue el intento
 anterior,permite consultar/actualizar y volver a Wompi. El resultado fallido tiene
@@ -213,7 +217,7 @@ y ampliable. No cambia las funciones ni los permisos del POS.
 
 WhatsApp aparece como un único botón con su ícono, fijo en la esquina inferior
 derecha de las páginas que comparten el pie. Usa el número comercial confirmado
-+57 321 959 7077, con override opcional mediante `PUBLIC_WHATSAPP_NUMBER`.
++57 3124433217, con override opcional concordante mediante `PUBLIC_WHATSAPP_NUMBER`.
 `src/content/contact.ts` mantiene el mismo destinatario para botón y formulario.
 El pie reserva espacio para el botón; respeta el área segura del dispositivo y
 queda por debajo del panel de consentimiento. El ícono SVG es local, de Simple
@@ -333,7 +337,7 @@ o replay real. Ver [comandos y alcance](scripts/README.md).
 | --- | --- |
 | `PUBLIC_SAAS_API_URL` | API de registro, cuenta y pago; conservar separación de ambientes. |
 | `PUBLIC_POS_URL` | Destino del POS y SSO. |
-| `PUBLIC_WHATSAPP_NUMBER` | Override del número comercial con indicativo; por defecto usa el confirmado `573219597077`. |
+| `PUBLIC_WHATSAPP_NUMBER` | Contacto comercial con indicativo; el override debe coincidir con el oficial `573124433217`. |
 | `PUBLIC_SITE_INDEXABLE` | `true` solo para un build público autorizado; ausente/false genera noindex y sitemap vacío. Dev siempre noindex. |
 | `PUBLIC_GOOGLE_SITE_VERIFICATION` | Token público opcional de Search Console, solo en portada. No sustituye el alta de la propiedad. |
 | `PUBLIC_GA_MEASUREMENT_ID` | ID público GA4 opcional. Vacío significa sin etiqueta ni aviso de analítica. |

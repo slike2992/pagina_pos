@@ -61,3 +61,11 @@ node --test scripts/consent.test.mjs scripts/form-feedback.test.mjs scripts/paym
 Estas pruebas usan VM/DOM/HTTP simulados y no acreditan replay SQL, pago real,
 despliegue ni navegador. El build Ubuntu aislado y `seo.test.mjs` sobre su salida
 quedan para el integrador; no se declara aún un total que incluya esos checks.
+
+`contact-legal.test.mjs` fija bytes y digests canónicos de las cuatro copias SaaS
+y limita su diferencia al teléfono/versiones/enlaces. Audita rutas nuevas y
+archivadas, texto íntegro, ANS, selección, tel/WhatsApp y rechazo del override
+antiguo. Los controladores prueban ambos catálogos actuales y constancias previas
+sin otra aceptación. La prueba PDF conserva el hash del recibo histórico
+reconstruyendo su fuente al revertir únicamente el cambio de teléfono del
+borrador24. Ver [alcance y perfiles](../docs/LEGAL_CONTACT_2026-11-28.md).

@@ -24,9 +24,10 @@ POS, API, permisos, bases ni despliegues.
   Papelería Aurora QA, con datos ficticios. Astro genera AVIF/WebP responsivos;
   el enlace de ampliación conserva la imagen original de 1280 × 720.
 - Portada: accesos a WhatsApp comercial, pagos del plan en Mi cuenta y soporte
-  por correo. El propietario confirmó +57 321 959 7077; se usa como valor
-  público predeterminado y puede reemplazarse mediante la variable existente
-  `PUBLIC_WHATSAPP_NUMBER`. Botón directo y formulario usan el mismo destino.
+  por correo. La validación del 22 de noviembre usó el contacto vigente entonces;
+  consultar el recibo original. Desde el 28 de noviembre el contacto oficial es
+  +57 3124433217. Botón y formulario comparten destino; la variable
+  `PUBLIC_WHATSAPP_NUMBER` debe coincidir con el número oficial.
 
 ## Evidencia
 
@@ -36,8 +37,9 @@ POS, API, permisos, bases ni despliegues.
   no las trata como rutas HTML. Conserva los controles de rutas y fragmentos.
 - Codex: clics desde portada hacia ambas explicaciones; navegación a Mi cuenta
   desde Wompi; soporte inspeccionado como `mailto:` sin enviar mensajes.
-- El clic de WhatsApp abrió su página oficial «Chatea en WhatsApp con el
-  +57 321 9597077». El formulario conserva ese mismo destinatario. Captura 06;
+- El clic de WhatsApp abrió su página oficial con el contacto vigente el
+  22 de noviembre; consultar la captura 06 original. Ese recibo permanece
+  histórico; desde el 28 de noviembre el contacto oficial es +57 3124433217;
   no se abrió una conversación ni se envió un mensaje.
 - Revisiones a 1118 px y 390 px: sin desbordamiento horizontal; botones móviles
   con altura superior a 48 px y dentro del ancho de pantalla. Destinos de las

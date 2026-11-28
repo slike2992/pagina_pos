@@ -91,3 +91,12 @@ se muestra error y se permite iniciar sesión; no se reintenta un ticket consumi
 `PasswordVisibility.astro` monta una sola vez `password-visibility.ts` en los
 layouts de acceso. El botón es accesible, no envía el formulario, no copia el valor
 y vuelve a ocultar al enviar, resetear o salir de la pestaña.
+
+`contact-legal-versions.ts` separa las versiones actuales de los exports archivados.
+`current-legal.ts` selecciona los enlaces activos y valida los catálogos nuevos
+por perfil; rechaza el selector productivo anterior en un build activo.
+`contact-legal.ts` valida las cuatro copias SaaS, sus huellas canónicas y las
+siete secciones ANS; usa el validador contractual existente y conserva tres
+documentos y cinco declaraciones. Las librerías/rutas anteriores conservan sus
+fuentes. Mi cuenta comprueba versión/huella actual sin cambiar las constancias
+privadas que la API devuelve.
