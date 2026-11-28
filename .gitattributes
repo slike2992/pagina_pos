@@ -13,3 +13,9 @@
 /contracts/legal/signup-minimum-qa-2026-11-28.json -text whitespace=cr-at-eol
 /contracts/legal/production-minimum-2026-11-28.json -text whitespace=cr-at-eol
 /contracts/legal/signup-production-minimum-2026-11-28.json -text whitespace=cr-at-eol
+
+# Exact contact packets supplied by SaaS; canonical hashes and archive bytes differ.
+/contracts/legal/staging-contact-2026-11-28.json -text whitespace=cr-at-eol
+/contracts/legal/signup-contact-qa-2026-11-28.json -text whitespace=cr-at-eol
+/contracts/legal/production-contact-2026-11-28.json -text whitespace=cr-at-eol
+/contracts/legal/signup-production-contact-2026-11-28.json -text whitespace=cr-at-eol

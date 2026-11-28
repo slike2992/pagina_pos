@@ -1,6 +1,6 @@
 ---
 import { publicPageUrl, indexableSite } from "../lib/seo";
-import { registrationLegalLinks } from "../lib/registration-legal";
+import { currentRegistrationLegalLinks as registrationLegalLinks } from "../lib/current-legal";
 import { CONSENT_VERSION } from "../lib/analytics";
 const legal = registrationLegalLinks({ PUBLIC_SITE_URL: import.meta.env.PUBLIC_SITE_URL,
   PUBLIC_REGISTRATION_LEGAL_VERSION: import.meta.env.PUBLIC_REGISTRATION_LEGAL_VERSION });

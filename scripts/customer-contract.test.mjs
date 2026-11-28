@@ -48,6 +48,7 @@ function browser(options = {}) {
   const root = get('#account'); root.dataset = { apiUrl: 'https://api.example.invalid', posUrl: 'https://pos.example.invalid' };
   if(options.production)get('[data-customer-contract]').dataset={productionContractVersion:'2026-11-28-minimo-prod',
     productionContractSha256:'4806a0616ec5499009b15c80e0d989b8ad5765fdfbc1677e5ea1e29710c3aaf9'};
+  if(options.expectedContract)get('[data-customer-contract]').dataset=options.expectedContract;
   let tenant = { tenantId: 'tenant-1', name: 'Empresa 1', role: options.role ?? 'owner', status: 'active' };
   const subscription = { subscriptionId: id(1), status: 'trialing', plan: { code: 'professional', name: 'Profesional' }, price: { amountMinor: 1230017, currency: 'COP', billingInterval: 'monthly' }, currentPeriodStart: null, currentPeriodEnd: null, cancelAtPeriodEnd: false,
     trial: { status: 'active', durationDays: 15, startsAt: '2026-11-20T00:00:00Z', endsAt: '2026-12-05T00:00:00Z', convertedAt: null, canConvert: true }, ...options.subscription };
@@ -681,3 +682,24 @@ test('trial checkout keeps explicit API rejection and its own response-validatio
     assert.equal(paymentCalls(h).length, 1);
   }
 });
+
+for (const [name,digest] of [
+  ['staging-contact','51d9973d210e1363b6aaa4ca921458e337d629b872356275ec64728d339d6c5c'],
+  ['production-contact','18427eb8eaf5ada56907065796d266d56a7268f3fb87c9ee04221214f8a1e9c4']
+]) {
+  const packet=JSON.parse(await readFile(new URL(`../contracts/legal/${name}-2026-11-28.json`,import.meta.url),'utf8'));
+  const expectedContract={productionContractVersion:packet.version,productionContractSha256:digest};
+  test(`${name}: current contract and old receipt preserve separate evidence without another acceptance`,async()=>{
+    const h=browser({expectedContract,contract:()=>reply(fixture({package:packet,packageSha256:digest,accepted:true,contractId:id(3),canAccept:true}))});
+    assert.equal((await h.controller.refresh()).package.version,packet.version);
+    assert.equal(await h.controller.beforeCheckout(),true);
+    await h.get('[data-contract-receipt]').dispatch('click');await flush();
+    assert.match(h.get('[data-contract-version]').textContent,/Versión aceptada: qa-2026-11-25/);
+    assert.equal(contractCalls(h,'POST').length,0);assert.equal(paymentCalls(h).length,0);
+  });
+  for(const mismatch of ['hash','version'])test(`${name}: mismatched ${mismatch} blocks acceptance and payment`,async()=>{
+    const h=browser({expectedContract,contract:()=>reply(fixture({package:{...packet,version:mismatch==='version'?'archived-version':packet.version},packageSha256:mismatch==='hash'?'f'.repeat(64):digest}))});
+    assert.equal(await h.controller.refresh(),null);assert.equal(await h.controller.beforeOperation(),false);
+    assert.equal(h.get('[data-contract-accept]').disabled,true);assert.equal(contractCalls(h,'POST').length,0);assert.equal(paymentCalls(h).length,0);
+  });
+}

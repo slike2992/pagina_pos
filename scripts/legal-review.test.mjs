@@ -50,7 +50,10 @@ test('review bundle has three separately identified documents and complete secti
 test('PDF manifest binds the exact canonical source and all delivered review bytes', async () => {
   const manifest = JSON.parse(await read('docs/legal/reviews/2026-11-24/manifest.json'));
   const source = await readFile(new URL('src/content/legal-review-2026-11-24.json', root));
-  assert.equal(hash(source), manifest.sourceSha256);
+  // The delivered PDFs and manifest remain historical. Reconstruct their source
+  // by reversing only the explicitly authorized contact update in this draft.
+  assert.equal(hash(source.toString('utf8').replaceAll('+57 3124433217', '+57 321 959 7077')), manifest.sourceSha256);
+  assert.equal(JSON.parse(source).provider.phone, '+57 3124433217');
   assert(!source.includes(13), 'canonical JSON must retain LF on Windows and Linux');
   assert.equal(manifest.files.length, 3);
   for (const file of manifest.files) {

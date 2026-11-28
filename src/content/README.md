@@ -29,3 +29,10 @@ Precios: la portada conserva los seis importes existentes y calcula el ahorro
 anual como doce mensualidades menos la anualidad. El catálogo efectivo de la API
 gobierna el registro. Si cambia, revisar portada, datos estructurados, selección,
 periodicidad y tests juntos; no ampliar capacidades solo en la publicidad.
+
+Contacto oficial: `contact.ts` comparte +573124433217 para enlaces tel y WhatsApp.
+Un override debe coincidir con ese destino. El borrador24 proyecta el nuevo
+contacto; los PDF y su manifest conservan los bytes y la fuente histórica
+reconstruida únicamente revirtiendo ese cambio de teléfono en las pruebas.
+No hay aceptación vinculada a ese borrador. Los paquetes canónicos nuevos están
+en `contracts/legal/*contact*-2026-11-28.json` y no se editan desde Web.

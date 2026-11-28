@@ -21,12 +21,12 @@ jobs:
             site: https://staging.cripton.com.co
             api: https://api-staging.cripton.com.co
             pos: https://pos-staging.cripton.com.co
-            legal: 2026-11-28-prueba-minima-qa
+            legal: 2026-11-28-contacto-reg-qa
           - name: production
             site: https://cripton.com.co
             api: https://api.cripton.com.co
             pos: https://pos.cripton.com.co
-            legal: 2026-11-28-registro-prod
+            legal: 2026-11-28-contacto-reg-prod
     env:
       ASTRO_TELEMETRY_DISABLED: '1'
       PUBLIC_SITE_URL: ${{ matrix.profile.site }}
@@ -35,7 +35,7 @@ jobs:
       PUBLIC_REGISTRATION_LEGAL_VERSION: ${{ matrix.profile.legal }}
       PUBLIC_SITE_INDEXABLE: 'false'
       PUBLIC_LEGAL_DRAFT_PREVIEW: 'false'
-      PUBLIC_WHATSAPP_NUMBER: '573219597077'
+      PUBLIC_WHATSAPP_NUMBER: '573124433217'
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

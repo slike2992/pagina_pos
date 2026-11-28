@@ -8,6 +8,8 @@ import path from 'node:path';
 import { registrationLegalLinks, isSignupTrialQaSite, SIGNUP_TRIAL_QA_VERSION, SIGNUP_MINIMUM_QA_VERSION, SIGNUP_MINIMUM_ADDRESS_QA_VERSION, SIGNUP_MINIMUM_SLA_QA_VERSION, MINIMUM_SLA_QA_HREF,
   SIGNUP_PRODUCTION_VERSION, MINIMUM_PRODUCTION_VERSION, MINIMUM_PRODUCTION_SLA_HREF, isProductionLegalSite, assertProductionLegalConfiguration } from '../src/lib/registration-legal.ts';
 
+import { CURRENT_SIGNUP_PRODUCTION_VERSION, CURRENT_PRODUCTION_SLA_HREF } from '../src/lib/contact-legal-versions.ts';
+
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = relative => readFile(path.join(root, relative));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -73,7 +75,7 @@ before(async () => {
   assert.equal(sla.code, 0, sla.log);
   productionOutput=path.join(temporary,'production');wwwOutput=path.join(temporary,'www');
   for(const [output,site] of [[productionOutput,'https://cripton.com.co'],[wwwOutput,'https://www.cripton.com.co']]) {
-    const result=await build(output,{PUBLIC_SITE_URL:site,PUBLIC_REGISTRATION_LEGAL_VERSION:SIGNUP_PRODUCTION_VERSION,
+    const result=await build(output,{PUBLIC_SITE_URL:site,PUBLIC_REGISTRATION_LEGAL_VERSION:CURRENT_SIGNUP_PRODUCTION_VERSION,
       PUBLIC_SAAS_API_URL:'https://api.cripton.com.co',PUBLIC_POS_URL:'https://pos.cripton.com.co'});
     assert.equal(result.code,0,result.log);
   }
@@ -378,24 +380,26 @@ test('production and www render complete source documents and the SLA view witho
   for(const packet of [productionPacket,productionSignup])await assert.rejects(access(path.join(slaOutput,`legal/versiones/${packet.version}/terminos/index.html`)));
 });
 test('production registration, cookies, consent, center, footer and account point to one coherent production selection',async()=>{
-  const privacy=`/legal/versiones/${SIGNUP_PRODUCTION_VERSION}/privacidad/`;
+  const privacy=`/legal/versiones/${CURRENT_SIGNUP_PRODUCTION_VERSION}/privacidad/`;
   for(const route of ['legal','legal/cookies','registro','cuenta']) {
     const html=await rendered(productionOutput,route);assert.ok(html.includes(`href="${privacy}"`));
-    assert.ok(html.includes(`href="${MINIMUM_PRODUCTION_SLA_HREF}"`));
+    assert.ok(html.includes(`href="${CURRENT_PRODUCTION_SLA_HREF}"`));
     assert.doesNotMatch(html,/href="[^\"]*(?:staging\.cripton|2026-11-\d+-[^\"]*-qa)/);
   }
   const cookies=await rendered(productionOutput,'legal/cookies');
   assert.match(text(cookies),/Versión de este aviso de cookies: 2026-11-23/);
-  assert.match(text(cookies),/Privacidad del registro: versión 2026-11-28-registro-prod/);
-  const signup=await rendered(productionOutput,'registro');assert.match(signup,/data-production-legal-version="2026-11-28-registro-prod"/);
-  const account=await rendered(productionOutput,'cuenta');assert.match(account,/data-production-contract-version="2026-11-28-minimo-prod"/);
-  assert.ok(account.includes('data-production-contract-sha256="4806a0616ec5499009b15c80e0d989b8ad5765fdfbc1677e5ea1e29710c3aaf9"'));
+  assert.match(text(cookies),/Privacidad del registro: versión 2026-11-28-contacto-reg-prod/);
+  const signup=await rendered(productionOutput,'registro');assert.match(signup,/data-production-legal-version="2026-11-28-contacto-reg-prod"/);
+  const account=await rendered(productionOutput,'cuenta');assert.match(account,/data-production-contract-version="2026-11-28-contacto-prod"/);
+  assert.ok(account.includes('data-production-contract-sha256="18427eb8eaf5ada56907065796d266d56a7268f3fb87c9ee04221214f8a1e9c4"'));
 });
 test('real builds reject production selector on staging and production selector with staging endpoint configuration',async()=>{
   for(const [label,overrides,pattern] of [
     ['host',{PUBLIC_SITE_URL:'https://staging.cripton.com.co'},/solo puede seleccionarse en https:\/\/cripton/],
+    ['archived',{PUBLIC_SITE_URL:'https://cripton.com.co',PUBLIC_REGISTRATION_LEGAL_VERSION:SIGNUP_PRODUCTION_VERSION},/archivada/],
+    ['phone',{PUBLIC_SITE_URL:'https://cripton.com.co',PUBLIC_WHATSAPP_NUMBER:'573219597077'},/contacto oficial/],
     ['api',{PUBLIC_SITE_URL:'https://cripton.com.co',PUBLIC_SAAS_API_URL:'https://api-staging.cripton.com.co'},/API y POS productivos/]]) {
-    const result=await build(path.join(temporary,`production-rejected-${label}`),{PUBLIC_REGISTRATION_LEGAL_VERSION:SIGNUP_PRODUCTION_VERSION,
+    const result=await build(path.join(temporary,`production-rejected-${label}`),{PUBLIC_REGISTRATION_LEGAL_VERSION:CURRENT_SIGNUP_PRODUCTION_VERSION,
       PUBLIC_SAAS_API_URL:'https://api.cripton.com.co',PUBLIC_POS_URL:'https://pos.cripton.com.co',...overrides});
     assert.notEqual(result.code,0);assert.match(result.log,pattern);
   }

@@ -2,6 +2,14 @@
 
 ## Antes de generar el release
 
+Contacto vigente: +57 3124433217. Usar `PUBLIC_WHATSAPP_NUMBER=573124433217`
+o su fallback; otro número detiene el build. Selección actual:
+`2026-11-28-contacto-reg-qa` en staging y `2026-11-28-contacto-reg-prod`
+en producción. El selector productivo anterior no sirve para un nuevo release.
+Los endpoints y el origen deben pertenecer al mismo perfil. Consultar
+[fuentes y huellas](LEGAL_CONTACT_2026-11-28.md); el manifiesto/verificador SaaS
+debe fijar estos nuevos paquetes. Main conserva la publicación/adopción.
+
 1. Confirmar dominio y URL de API/POS del mismo ambiente; nunca incorporar
    secretos a variables `PUBLIC_*`.
 2. Cerrar datos del operador, condiciones comerciales y documentos jurídicos.

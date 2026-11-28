@@ -1,0 +1,29 @@
+---
+import type { GetStaticPaths } from 'astro';
+import VersionedLegalDocument from '../../../../components/VersionedLegalDocument.astro';
+import { isProductionLegalSite, registrationLegalLinks } from '../../../../lib/registration-legal';
+import { CURRENT_PRODUCTION_SLA_HREF, CURRENT_CONTRACT_PRODUCTION_VERSION } from '../../../../lib/contact-legal-versions';
+import { contactProductionSignup } from '../../../../lib/contact-legal';
+const { packet, documents, sha256: packageSha256 } = contactProductionSignup;
+type ContactSignupDocument = typeof documents[number];
+
+export const getStaticPaths: GetStaticPaths = () => {
+  const { documents } = contactProductionSignup;
+  registrationLegalLinks({ PUBLIC_SITE_URL: import.meta.env.PUBLIC_SITE_URL,
+    PUBLIC_REGISTRATION_LEGAL_VERSION: import.meta.env.PUBLIC_REGISTRATION_LEGAL_VERSION });
+  if (!isProductionLegalSite(import.meta.env.PUBLIC_SITE_URL)) return [];
+  return documents.map(document => ({ params: { document: document.slug }, props: { document } }));
+};
+interface Props { document: ContactSignupDocument; }
+const { document } = Astro.props;
+const related = [
+  ...documents.filter(item => item.slug !== document.slug).map(item => ({ title: item.title, href: `/legal/versiones/${packet.version}/${item.slug}/` })),
+  { title: 'Acuerdo de nivel de servicio (SLA/ANS)', href: CURRENT_PRODUCTION_SLA_HREF },
+  ...['terminos', 'privacidad', 'tratamiento-por-cuenta-del-cliente'].map(slug => ({
+    title: slug === 'terminos' ? 'Términos completos del servicio' : slug === 'privacidad' ? 'Privacidad del servicio' : 'Anexo de tratamiento por cuenta del cliente',
+    href: `/legal/versiones/${CURRENT_CONTRACT_PRODUCTION_VERSION}/${slug}/`,
+  })),
+];
+---
+<VersionedLegalDocument version={packet.version} scope={packet.scope} notice={packet.notice}
+  packageSha256={packageSha256} document={document} kind="registration" related={related} slaHref={CURRENT_PRODUCTION_SLA_HREF} />
