@@ -1,5 +1,22 @@
 # Contacto oficial y versiones legales del 28 de noviembre
 
+## Publicación nativa posterior a la entrega
+
+Web6be508efcf53 fue compilada y auditada en Ubuntu con777 pruebas por perfil;
+el artefacto staging quedó publicado, indexablefalse, manifiesto
+8c75dcdf59b4a9603037e01f5a56d48c647448959897c047552b8264e949cf87.
+La preparación inicial omitió capacidades previas en su manifiesto y el
+verificador la rechazó antes de activar; se completó la unión de capacidades
+preexistentes y sidecar, conservando todos los hashes de archivos.
+El artefacto productivo indexabletrue quedó preparado, sin publicación,
+manifiesto064d8e5ca52c3366bff5312d5eb888e82746186c44227379f551bab55d9459cc.
+SaaS3d429cbe0f5d adoptó ambas revisiones con historial/cohortes intactos y replay.
+Codex confirmó el centro legal HTTPS y los enlaces tel/WhatsApp nuevos en web,
+el mismo contacto en Control y el acceso POS a Mi cuenta. Producción pública
+sigue pendiente del despliegue integral; no se acredita por este documento.
+
+Lo siguiente conserva el alcance de la entrega local anterior al despliegue.
+
 Trabajo directo y exclusivo en `pos_saas/artifacts/web-production-20261128`,
 repositorio `pagina_pos`, base `1035a02258c06d0e92bb172b585fc3134928d710`.
 Contacto oficial: `+573124433217`, visible como **+57 3124433217**.
