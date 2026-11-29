@@ -1,5 +1,10 @@
 # Ramas y corte web autorizado — 2026-11-28
 
+> Antecedente histórico. El estado posterior es la
+> [publicación productiva del29/nov](RELEASE_PUBLICATION_2026-11-29.md): main ya
+> contiene la web publicada y DEV conserva su historia. Las referencias y
+> limitaciones que siguen describen la preparación del28, no el estado actual.
+
 El propietario autorizó expresamente publicar en Git los datos del proveedor
 incluidos en los documentos de Cripton, NIT y dirección de notificaciones. El
 commit `ece1bc5b04aad258904d52f55a4e5caf49961b0d` quedó publicado en
