@@ -1,5 +1,21 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-29 — Web productiva y reconciliación de ramas
+
+- Main ya contiene el corte publicado con HTTPS en cripton.com.co; staging
+  conserva su perfil y endpoints. PR1 se integró respetando checks e historia
+  lineal. La candidata original y el árbol publicado se comprobaron idénticos.
+- Integración y develop conservan los commits originales mediante un merge de
+  historia sin cambios de archivos, con main como ancestro. Se verificó que el
+  diff, índice y status del trabajo ajeno siguieran intactos.
+- Consumidores: integración y preparación del próximo release conjunto SaaS/web.
+  Sin cambios de UI, estilos, HTTP, paquetes legales, SQL, permisos o secretos.
+  Un commit de documentación no cambia el build servido ni activa cobros.
+- [Cortes y evidencia](RELEASE_PUBLICATION_2026-11-29.md). Los ensayos Sandbox
+  anteriores no se presentan como cobros reales, ni el formulario de Control
+  como una sesión MFA autenticada. Los pendientes interactivos siguen en el
+  informe del integrador SaaS.
+
 ## 2026-11-28 — Contacto oficial y versiones legales nuevas
 
 - Contacto oficial +573124433217, display +57 3124433217. Fallback, tel, WhatsApp,

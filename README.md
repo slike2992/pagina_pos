@@ -1,8 +1,10 @@
 # Cripton — web comercial y portal de acceso
 
-[Ramas y publicación del corte autorizado](docs/RELEASE_BRANCHES_2026-11-28.md):
-integración web y `develop` separados de `main`, que sigue como base histórica.
-Git y CI no despliegan ni abren producción automáticamente.
+[Publicación productiva y ramas](docs/RELEASE_PUBLICATION_2026-11-29.md):
+`main` contiene la web publicada en https://cripton.com.co; integración web y
+`develop` conservan el desarrollo. Staging sigue separado. Git y CI no despliegan
+automáticamente. La [preparación del28/nov](docs/RELEASE_BRANCHES_2026-11-28.md)
+se conserva como antecedente, no como estado actual de producción.
 
 Revisión de contacto vigente: [fuentes, perfiles y validación](docs/LEGAL_CONTACT_2026-11-28.md).
 El teléfono oficial es +57 3124433217 (`+573124433217`). Staging selecciona
