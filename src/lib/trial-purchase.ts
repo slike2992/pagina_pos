@@ -1,0 +1,207 @@
+import type { AccountPlanCatalog } from "./account-plans";
+
+export type TrialPurchaseChoice = Readonly<{
+  revision: number; planCode: string; planName: string; priceId: string;
+  amountMinor: number; currency: "COP"; billingInterval: "monthly" | "annual";
+}>;
+export type TrialPurchase = Readonly<{
+  subscriptionId: string; trialPlan: { code: string; name: string }; choice: TrialPurchaseChoice;
+  canSelect: boolean; canCheckout: boolean; blockingReason: string | null; converted: boolean;
+  resources: readonly { code: "users.max" | "branches.max" | "registers.max" | "items.max";
+    used: number; limit: number | null; source: "plan" | "override"; fits: boolean }[];
+  currentOrder: { orderId: string; reference: string; status: string; expiresAt: string } | null;
+}>;
+export type TrialPurchaseContext = Readonly<{
+  accessToken: string; tenantId: string; subscriptionId: string; session: object;
+  trialPlanCode: string; currency: string; billingInterval: string;
+}>;
+const codes = new Set(["basic", "professional", "enterprise", "basic-fe", "professional-fe", "enterprise-fe"]);
+const resourceNames = { "users.max": "Usuarios", "branches.max": "Sucursales", "registers.max": "Cajas", "items.max": "Ítems" };
+const invalid = () => new Error("No pudimos verificar el plan que vas a contratar. Actualiza la elección antes de continuar.");
+const object = (value: unknown): Record<string, unknown> => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
+  return value as Record<string, unknown>;
+};
+const text = (value: unknown, max = 200): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= max;
+const uuid = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+const integer = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
+
+export function readTrialPurchase(value: unknown, context: Pick<TrialPurchaseContext, "subscriptionId" | "trialPlanCode" | "currency" | "billingInterval">): TrialPurchase {
+  const row = object(value), trial = object(row.trialPlan), choice = object(row.choice);
+  if (!uuid(row.subscriptionId) || row.subscriptionId.toLowerCase() !== context.subscriptionId.toLowerCase()
+    || trial.code !== context.trialPlanCode || !codes.has(trial.code as string) || !text(trial.name)
+    || !integer(choice.revision) || !codes.has(choice.planCode as string) || !text(choice.planName) || !uuid(choice.priceId)
+    || !integer(choice.amountMinor) || choice.amountMinor <= 0 || choice.currency !== "COP" || choice.currency !== context.currency
+    || !["monthly", "annual"].includes(choice.billingInterval as string) || choice.billingInterval !== context.billingInterval
+    || typeof row.canSelect !== "boolean" || typeof row.canCheckout !== "boolean" || typeof row.converted !== "boolean"
+    || row.converted && row.canCheckout
+    || !(row.blockingReason === null || text(row.blockingReason, 1000)) || !Array.isArray(row.resources) || row.resources.length !== 4) throw invalid();
+  const seen = new Set<string>();
+  const resources = row.resources.map(value => {
+    const item = object(value);
+    if (!Object.hasOwn(resourceNames, item.code as string) || seen.has(item.code as string) || !integer(item.used)
+      || !(item.limit === null || integer(item.limit)) || !["plan", "override"].includes(item.source as string)
+      || typeof item.fits !== "boolean" || item.fits !== (item.limit === null || item.used <= item.limit)) throw invalid();
+    seen.add(item.code as string);
+    return { code:item.code, used:item.used, limit:item.limit, source:item.source, fits:item.fits } as TrialPurchase["resources"][number];
+  });
+  let currentOrder: TrialPurchase["currentOrder"] = null;
+  if (row.currentOrder !== null) {
+    const order = object(row.currentOrder);
+    if (!uuid(order.orderId) || !text(order.reference, 100) || !text(order.status, 100)
+      || !text(order.expiresAt) || !Number.isFinite(Date.parse(order.expiresAt))) throw invalid();
+    currentOrder = { orderId:order.orderId, reference:order.reference, status:order.status, expiresAt:order.expiresAt };
+  }
+  return { subscriptionId:row.subscriptionId, trialPlan:{code:trial.code as string, name:trial.name},
+    choice:{ revision:choice.revision, planCode:choice.planCode as string, planName:choice.planName,
+      priceId:choice.priceId, amountMinor:choice.amountMinor, currency:"COP", billingInterval:choice.billingInterval as "monthly" | "annual" },
+    canSelect:row.canSelect, canCheckout:row.canCheckout, blockingReason:row.blockingReason as string | null,
+    converted:row.converted, resources, currentOrder };
+}
+
+export function trialPurchaseOfferMatches(offer: unknown, choice: TrialPurchaseChoice): boolean {
+  if (!offer || typeof offer !== "object" || Array.isArray(offer)) return false;
+  const row = offer as Record<string, unknown>;
+  return ["planCode", "priceId", "amountMinor", "currency", "billingInterval"].every(key => row[key] === choice[key as keyof TrialPurchaseChoice]);
+}
+
+export function bindTrialPurchase(root: HTMLElement, options: {
+  apiUrl: string; getContext: () => TrialPurchaseContext | null;
+  getCatalog: () => AccountPlanCatalog | null; isBlocked: () => boolean;
+  createKey: () => string;
+  renderPlans: (select: HTMLSelectElement, catalog: AccountPlanCatalog, selected: string) => void;
+  refreshCatalog: () => Promise<void>; onUnauthorized: () => void;
+  onInvalidate: () => void; reloadContract: () => Promise<unknown>; onBusy: (busy: boolean) => void;
+}) {
+  const get = <T extends HTMLElement = HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
+  const section = get("[data-section='trial-purchase']");
+  const select = get<HTMLSelectElement>("#trial-purchase-plan");
+  const choose = get<HTMLButtonElement>("[data-action='choose-trial-plan']");
+  const refreshButton = get<HTMLButtonElement>("[data-action='refresh-trial-purchase']");
+  const status = get("[data-field='trial-purchase-status']");
+  let generation = 0, busy = false, owner: TrialPurchaseContext | null = null;
+  let view: TrialPurchase | null = null, catalogRendered: AccountPlanCatalog | null = null;
+  let draft = "", draftVersion = 0, draftTouched = false;
+  let attempt: { body: string; key: string } | null = null;
+  const current = (context: TrialPurchaseContext, version = generation) => {
+    const now = options.getContext();
+    return version === generation && now?.accessToken === context.accessToken && now.tenantId === context.tenantId
+      && now.subscriptionId === context.subscriptionId && now.session === context.session;
+  };
+  const state = () => owner && current(owner) ? view : null;
+  const getChoice = () => state()?.choice ?? null;
+  const canCheckout = () => Boolean(!busy && state()?.canCheckout && !state()?.converted
+    && state()?.resources.every(item => item.fits) && (!draft || draft === state()?.choice.planCode));
+  const amount = (choice: {amountMinor:number; currency:string; billingInterval:string}) =>
+    `${new Intl.NumberFormat("es-CO", {style:"currency", currency:choice.currency, maximumFractionDigits:2}).format(choice.amountMinor / 100)} / ${choice.billingInterval === "annual" ? "año" : "mes"}`;
+  const render = () => {
+    const context = options.getContext(), next = state(), catalog = options.getCatalog();
+    section.hidden = !context;
+    const locked = busy || options.isBlocked();
+    select.disabled = !context || locked || !next?.canSelect || next.converted || !catalog;
+    choose.disabled = select.disabled || !catalog?.plans.some(plan => plan.code === draft) || draft === next?.choice.planCode;
+    refreshButton.disabled = !context || locked;
+    section.setAttribute("aria-busy", String(busy));
+    if (context && catalog && catalogRendered !== catalog) {
+      const selected = catalog.plans.some(plan => plan.code === draft) ? draft : next?.choice.planCode ?? context.trialPlanCode;
+      options.renderPlans(select, catalog, selected);
+      draft = select.value; catalogRendered = catalog;
+    }
+    get("[data-field='trial-plan-name']").textContent = next?.trialPlan.name ?? "";
+    get("[data-field='trial-purchase-choice']").textContent = next ? `${next.choice.planName} · ${amount(next.choice)}. Valor completo del plan, sin prorrateo.` : "Elección sin verificar. Actualiza antes de contratar.";
+    const proposed = catalog?.plans.find(plan => plan.code === draft);
+    get("[data-field='trial-purchase-preview']").textContent = proposed && next && draft !== next.choice.planCode
+      ? `Precio publicado de ${proposed.name}: ${amount(proposed)}. Pulsa Elegir este plan para validar la elección y sus capacidades con el servidor.` : "";
+    get("[data-field='trial-purchase-blocking']").textContent = next?.blockingReason
+      ? next.canCheckout && !next.canSelect && !next.converted && next.resources.every(item => item.fits)
+        ? `No puedes cambiar la elección en este momento: ${next.blockingReason}. Puedes continuar el pago vigente.`
+        : `Motivo indicado por el servidor: ${next.blockingReason}`
+      : next && !next.canCheckout ? "El servidor todavía no permite preparar el pago. Actualiza la elección para consultar su estado." : "";
+    const resources = get("[data-field='trial-purchase-resources']");
+    resources.replaceChildren();
+    for (const item of next?.resources ?? []) {
+      const li = document.createElement("li");
+      li.textContent = `${resourceNames[item.code]}: ${item.used} en uso; límite ${item.limit === null ? "sin límite" : item.limit}; ${item.source === "override" ? "excepción de Control" : "capacidad del plan"}. ${item.fits ? "Compatible con el uso actual." : "El uso supera la capacidad. Revisa el caso con administración; no se elimina información."}`;
+      resources.appendChild(li);
+    }
+    const order = next?.currentOrder;
+    get("[data-field='trial-purchase-order']").textContent = order
+      ? `Orden ${order.reference}: ${order.status}. Vencimiento ${new Date(order.expiresAt).toISOString()}. No se cancela al elegir otro plan; el servidor decide cuándo es seguro cambiar.` : "";
+  };
+  const setBusy = (value: boolean) => { busy = value; options.onBusy(value); render(); };
+  const reset = () => {
+    generation++; busy = false; owner = null; view = null; draft = ""; draftVersion++; draftTouched = false; attempt = null; catalogRendered = null;
+    select.replaceChildren(new Option("Consulta los planes disponibles", "")); status.textContent = "";
+    options.onBusy(false); render();
+  };
+  const request = async (context: TrialPurchaseContext, version: number, init: RequestInit = {}) => {
+    const response = await fetch(`${options.apiUrl}/v1/me/subscription/trial-purchase`, { ...init,
+      headers:{ authorization:`Bearer ${context.accessToken}`, accept:"application/json", ...init.headers },
+      credentials:"omit", cache:"no-store", redirect:"error", referrerPolicy:"no-referrer" });
+    if (!current(context, version)) return null;
+    if (response.status === 401) { reset(); options.onUnauthorized(); return null; }
+    const body: unknown = await response.json();
+    if (!current(context, version)) return null;
+    if (!response.ok) {
+      const error = body && typeof body === "object" ? body as {message?:unknown; error?:{message?:unknown}} : null;
+      const message = error?.error?.message ?? error?.message;
+      status.textContent = text(message, 1000) ? message : "No pudimos guardar o consultar la elección. Actualiza antes de volver a intentarlo.";
+      return null;
+    }
+    return readTrialPurchase(body, context);
+  };
+  const refresh = async (explicit = false) => {
+    const context = options.getContext();
+    if (!context || busy || options.isBlocked()) { render(); return; }
+    const version = ++generation, previous = state();
+    owner = context; setBusy(true);
+    status.textContent = "Consultando elección, capacidades y estado del pago…";
+    let reload = false;
+    try {
+      const next = await request(context, version);
+      if (!current(context, version)) return;
+      if (!next) { view = null; return; }
+      reload = !previous || explicit || JSON.stringify(previous.choice) !== JSON.stringify(next.choice);
+      view = next;
+      if (!draftTouched) { draft = next.choice.planCode; select.value = draft; }
+      if (reload) options.onInvalidate();
+      status.textContent = next.converted ? "El servidor confirmó la conversión. Actualiza la suscripción para consultar el plan pagado."
+        : "Elección actualizada. Guardarla no cambia el plan de prueba ni inicia un pago.";
+      if (explicit) await options.refreshCatalog();
+    } catch {
+      if (current(context, version)) { view = null; status.textContent = "No pudimos verificar la elección. Revisa tu conexión y actualiza antes de continuar."; }
+    } finally {
+      if (current(context, version)) { setBusy(false); if (reload) await options.reloadContract(); }
+    }
+  };
+  const save = async () => {
+    const context = options.getContext(), previous = state(), catalog = options.getCatalog();
+    if (!context || busy || options.isBlocked() || !previous?.canSelect || previous.converted
+      || draft === previous.choice.planCode || !catalog?.plans.some(plan => plan.code === draft)) { render(); return; }
+    const version = ++generation, target = draft, edit = draftVersion;
+    owner = context;
+    const body = JSON.stringify({targetPlanCode:target, expectedRevision:previous.choice.revision});
+    if (!attempt || attempt.body !== body) attempt = {body, key:options.createKey()};
+    options.onInvalidate(); setBusy(true);
+    status.textContent = "Validando el plan elegido sin modificar tu suscripción de prueba…";
+    let reload = false;
+    try {
+      const next = await request(context, version, {method:"PUT", headers:{"content-type":"application/json", "idempotency-key":attempt.key}, body});
+      if (!current(context, version)) return;
+      if (!next) { view = null; return; }
+      if (next.choice.planCode !== target || next.choice.revision < previous.choice.revision) throw invalid();
+      view = next; attempt = null; reload = true;
+      if (draftVersion === edit) { draft = next.choice.planCode; draftTouched = false; select.value = draft; }
+      status.textContent = "Plan elegido. Revisa la nueva oferta y el contrato antes de continuar al pago. Tu plan de prueba y sus fechas se conservan.";
+    } catch {
+      if (current(context, version)) { view = null; status.textContent = "No pudimos confirmar si se guardó la elección. Actualiza su estado antes de intentarlo otra vez; no se reenvía automáticamente."; }
+    } finally {
+      if (current(context, version)) { setBusy(false); if (reload) await options.reloadContract(); }
+    }
+  };
+  select.addEventListener("change", () => { draft = select.value; draftTouched = true; draftVersion++; setBusy(busy); });
+  choose.addEventListener("click", save);
+  refreshButton.addEventListener("click", () => refresh(true));
+  section.hidden = true;
+  return {reset, refresh, render, getChoice, canCheckout};
+}

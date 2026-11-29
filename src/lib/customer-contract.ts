@@ -1,4 +1,5 @@
 import { createIdempotencyKey } from "../scripts/client-idempotency";
+import { trialPurchaseOfferMatches, type TrialPurchaseChoice } from "./trial-purchase";
 
 export type ContractSubsection = { heading: string; paragraphs?: string[]; items?: string[] };
 export type ContractSection = ContractSubsection & { id: string; subsections?: ContractSubsection[] };
@@ -212,11 +213,14 @@ export function readContractReceipt(value: unknown, context: Pick<ContractContex
 export function bindCustomerContract(root: HTMLElement, options: {
   apiUrl: string; getContext: () => ContractContext | null;
   requestedContractId?: string;
+  getPurchaseChoice?: () => TrialPurchaseChoice | null | undefined;
+  onStateChange?: () => void;
   onUnauthorized: () => void; onContinue: () => Promise<void>; onOperate?: () => Promise<void>;
 }) {
   const section = root.querySelector<HTMLElement>("[data-customer-contract]")!;
   const get = <T extends HTMLElement = HTMLElement>(selector: string) => section.querySelector<T>(selector)!;
   const dialog = get<HTMLDialogElement>("[data-contract-dialog]");
+  let initialized = false;
   const form = get<HTMLFormElement>("[data-contract-form]");
   const status = get("[data-contract-status]"), dialogStatus = get("[data-contract-dialog-status]");
   const accept = get<HTMLButtonElement>("[data-contract-accept]");
@@ -344,7 +348,11 @@ export function bindCustomerContract(root: HTMLElement, options: {
       && await openReceipt(requestedContractId) && current(context, version)) requestedContractId = null;
     return loaded;
   };
-  const canContinue = () => Boolean(owner && current(owner) && options.getContext()?.canContract && state && (!state.required || state.accepted));
+  const matchesPurchase = () => {
+    const choice = options.getPurchaseChoice?.();
+    return choice === undefined || choice !== null && trialPurchaseOfferMatches(state?.offer, choice);
+  };
+  const canContinue = () => Boolean(owner && current(owner) && options.getContext()?.canContract && state && matchesPurchase() && (!state.required || state.accepted));
   const canOperate = () => Boolean(owner && current(owner) && state?.operationalAccess
     && (!state.operationalAccess.required || state.operationalAccess.accepted));
   const beforeOperation = async () => {
@@ -369,6 +377,11 @@ export function bindCustomerContract(root: HTMLElement, options: {
     intent = "payment";
     const contract = await load();
     if (!contract || !current(context, version)) return false;
+    if (!matchesPurchase()) {
+      status.textContent = "La oferta no corresponde al plan elegido. Actualiza la elección y revisa el contrato antes de pagar.";
+      intent = null;
+      return false;
+    }
     if (contract.required && !contract.accepted) {
       if (!contract.canAccept) return false;
       form.reset(); kindChanged(); attempt = null; render();
@@ -382,7 +395,8 @@ export function bindCustomerContract(root: HTMLElement, options: {
     event.preventDefault();
     const needsAcceptance = intent === "pos" ? state?.operationalAccess?.required && !state.operationalAccess.accepted : state?.required && !state.accepted;
     if (busy || pending || !state || !owner || !current(owner) || !options.getContext()?.canContract || !state.canAccept
-      || !intent || !needsAcceptance || form.hidden || !dialog.open || !form.reportValidity()) return;
+      || !intent || !needsAcceptance || form.hidden || !dialog.open || !form.reportValidity()
+      || intent === "payment" && !matchesPurchase()) return;
     const context = owner, version = generation;
     const submissionIntent = intent;
     let body: string;
@@ -417,7 +431,7 @@ export function bindCustomerContract(root: HTMLElement, options: {
         status.textContent = dialogStatus.textContent;
       }
     } finally {
-      if (current(context, version)) { busy = false; accept.disabled = !state || state.accepted; retry.disabled = false; }
+      if (current(context, version)) { busy = false; accept.disabled = !state || state.accepted; retry.disabled = false; options.onStateChange?.(); }
     }
   });
   const openReceipt = async (contractId: string) => {
@@ -455,6 +469,7 @@ export function bindCustomerContract(root: HTMLElement, options: {
   dialog.addEventListener("close", () => {
     intent = null; form.reset(); kindChanged(); clearEvidence();
     if (!busy) attempt = null;
+    if (initialized) options.onStateChange?.();
   });
   get("[data-contract-print]").addEventListener("click", () => {
     if (owner && current(owner) && !get("[data-contract-evidence-section]").hidden) {
@@ -463,5 +478,7 @@ export function bindCustomerContract(root: HTMLElement, options: {
     }
   });
   reset();
-  return { reset, refresh, beforeCheckout, canContinue, beforeOperation, canOperate };
+  initialized = true;
+  return { reset, refresh, beforeCheckout, canContinue, beforeOperation, canOperate,
+    isEngaged: () => busy || dialog.open };
 }
