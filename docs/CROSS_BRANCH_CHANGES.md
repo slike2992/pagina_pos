@@ -1,5 +1,23 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-29 — PR4 integrado y continuidad de desarrollo
+
+- PR4 integrado mediante squash estándar en main
+  `95d04f36ea7478498fbc41a661c1d8684c9ed701`, con `verify-production` y
+  `verify-staging` aprobados. Su árbol coincide exactamente con la candidata
+  `250ced85f81059910487559cdadd12be4e94e608`: cinco usuarios en ambos Profesional.
+- El merge de historia posterior conserva los commits originales de develop y
+  de la candidata e incorpora main como ancestro. Develop y las ramas fuente
+  reciben ese corte por fast-forward, sin force-push. Sólo avanza documentación
+  de coordinación frente al main productivo; el código de aplicación es igual.
+- Consumidores: integración web y próximo release. El build conserva el SHA de
+  fuente250 y manifiesto `06724b36ad8d7393c4009b7d61c92318bc3f2c81b901aec76ced92cf4dbb4ed1`.
+  Main identifica la promoción Git; el manifiesto identifica el artefacto real.
+- La activación y comprobación pública pertenecen al integrador. Este cierre
+  no usa VM/Caddy/navegador, no cambia perfiles, secretos, SQL ni contratos HTTP,
+  y no declara por sí mismo el estado servido. Las notas siguientes conservan
+  sus fases anteriores. [Cortes](RELEASE_PUBLICATION_2026-11-29.md).
+
 ## 2026-11-29 — Candidata productiva de planes, pendiente de activación
 
 - Promueve las tarjetas Profesional/Profesional FE y la comparación a cinco
