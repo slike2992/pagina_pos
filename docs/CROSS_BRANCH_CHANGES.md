@@ -1,5 +1,24 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-29 — Candidata productiva de planes, pendiente de activación
+
+- Promueve las tarjetas Profesional/Profesional FE y la comparación a cinco
+  usuarios desde develop `072b2da`. El único cambio de aplicación frente a main
+  está en `src/pages/index.astro`; conserva precios, códigos y periodicidades.
+- El build productivo se prepara desde su propio archivo Git, con instalación
+  congelada, `build:public` (Astro check/build y auditorías) y `test:web` en Ubuntu.
+  No se reutiliza dist ni configuración de staging.
+- Conserva el perfil del manifiesto productivo `6be508efcf53c30fa81d15fd3d4a8a284f2f06f2`:
+  teléfono `573124433217`, URLs públicas y versiones `2026-11-28-contacto-reg-prod`
+  y `2026-11-28-contacto-prod`, con sus fuentes y huellas legales intactas.
+- Consumidores: web comercial y promoción conjunta SaaS Control042. La API
+  mantiene la autoridad sobre capacidades y cupos; el integrador debe verificar
+  su compatibilidad antes de activar la web. Sin SQL ni cambios HTTP o de claves.
+- La evidencia y los hashes definitivos proceden del BUILD-MANIFEST y los logs
+  de la candidata, no de esta declaración de alcance. El PR y los checks no
+  activan tráfico: merge de main, activación y aceptación pública siguen a cargo
+  del integrador. [Preparación](WEB_PLANS_PRODUCTION_PREPARATION_2026-11-29.md).
+
 ## 2026-11-29 — Profesional con cinco usuarios (sólo pruebas)
 
 - Las tarjetas Profesional y Profesional FE y la comparación ahora indican
