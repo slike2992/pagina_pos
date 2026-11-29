@@ -1,5 +1,15 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-29 — Profesional con cinco usuarios (sólo pruebas)
+
+- Las tarjetas Profesional y Profesional FE y la comparación ahora indican
+  hasta cinco usuarios. Reutilizan el mismo catálogo de presentación; no cambia
+  precio, plan code, periodicidad, prueba15 días ni aceptaciones anteriores.
+- Coordinado con SaaS Control042 y su política de capacidades/cupos. Los límites
+  efectivos y las ampliaciones comerciales se administran en Cripton Control.
+- Rama `codex/plan-capacity-20261129`; validación y despliegue exclusivos de
+  staging. Main y el sitio productivo conservan su publicación anterior.
+
 ## 2026-11-29 — Web productiva y reconciliación de ramas
 
 - Main ya contiene el corte publicado con HTTPS en cripton.com.co; staging
