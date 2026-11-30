@@ -180,7 +180,7 @@ async function account(options = {}) {
     "[data-acceptance='recurring']", "button[type='submit']", "[data-action='logout']", '#email',
     ...['tenant-name', 'principal-name', 'tenant-status', 'plan', 'price', 'subscription-status', 'period-end',
       'cancel-date', 'payment-source-current', 'wompi-terms', 'wompi-personal-data', 'recurring-consent',
-      'target-plan-name', 'plan-change-copy', 'recovery-heading', 'recovery-intro', 'recovery-amount', 'recovery-period', 'recovery-guidance', 'access-guidance',
+      'target-plan-name', 'plan-change-copy', 'plan-change-availability', 'recovery-heading', 'recovery-intro', 'recovery-amount', 'recovery-period', 'recovery-guidance', 'access-guidance',
       'renewal-issue-amount', 'renewal-issue-period', 'renewal-issue-reference', 'renewal-issue-recorded'].map(name => `[data-field='${name}']`)];
   for (const selector of selectors) h.elements.set(selector, h.element());
   const get = selector => h.elements.get(selector);
@@ -298,7 +298,8 @@ async function account(options = {}) {
     if (name.endsWith('customer-billing')) return { bindCustomerBilling: () => ({ reset() {}, refresh() {} }) };
     if (name === '../lib/customer-support') return { bindCustomerSupport: () => ({ reset() {}, refresh() {} }) };
     if (name === '../lib/customer-contract') return options.contract
-      ? h.module(contractCode, name => name === '../scripts/client-idempotency' ? idempotency : name === './trial-purchase' ? h.module(trialPurchaseCode) : assert.fail(name))
+      ? h.module(contractCode, name => name === '../scripts/client-idempotency' ? idempotency : name === './trial-purchase' ? h.module(trialPurchaseCode)
+        : name === './subscription-upgrade' ? h.module(upgradeCode) : assert.fail(name))
       : { bindCustomerContract: () => ({ reset() {}, refresh() {}, beforeCheckout: async () => true, canContinue: () => true, beforeOperation: async () => true, canOperate: () => true }) };
     if (name === '../lib/account-plans') return h.module(plansCode);
     if (name === '../lib/subscription-upgrade') return h.module(upgradeCode, name => assert.fail(name));
@@ -1351,7 +1352,12 @@ test('either deferred refresh GET disables and guards renewal, SSO, SDK and plan
       hold = false; response.resolve(phase === 'subscription' ? reply(view) : activeTenantResponse()); await flush();
       assert.deepEqual([h.button, h.terms, h.data, h.recurring].map(control => control.disabled), sourceBefore);
       assert.equal(accountAction(h, scheduled ? 'reactivate' : 'cancel').disabled, false);
-      for (const control of [h.get('#target-plan'), accountAction(h, 'change-plan'), h.get('#confirm-plan-change')]) assert.equal(control.disabled, scheduled);
+      assert.equal(h.get('#target-plan').disabled, scheduled);
+      for (const control of [accountAction(h, 'change-plan'), h.get('#confirm-plan-change')]) assert.equal(control.disabled, true, 'refresh restores the current plan without offering a redundant review');
+      if (!scheduled) {
+        h.get('#target-plan').value = 'professional'; await h.get('#target-plan').dispatch('change');
+        for (const control of [accountAction(h, 'change-plan'), h.get('#confirm-plan-change')]) assert.equal(control.disabled, false);
+      }
       assert.equal(accountAction(h, 'open-pos').getAttribute('aria-disabled'), null);
       if (scheduled) await accountAction(h, 'reactivate').dispatch('click');
       else await h.get('#confirm-cancel').dispatch('click');
@@ -1441,6 +1447,7 @@ test('failed refresh restores source controls without releasing an ambiguous reg
     const h = await account({ readSubscription: (_call, view) => fail ? reply({}, 503) : reply(view),
       post: () => { throw new TypeError('Synthetic ambiguous registration'); } });
     await h.login();
+    h.get('#target-plan').value = 'professional'; await h.get('#target-plan').dispatch('change');
     if (ambiguous) { h.consent(); await h.openWidget(); await h.widgets[0].callback(source); }
     const disabled = [h.button, h.terms, h.data, h.recurring].map(control => control.disabled);
     fail = true; await recoveryClick(h, 'refresh-recovery');
@@ -1455,13 +1462,18 @@ test('failed refresh restores source controls without releasing an ambiguous reg
 test('plan quote and checkout exclude refresh, and quote retry cannot start while the GET is pending', async () => {
   for (const phase of ['quote', 'checkout']) {
     const response = deferred(), read = deferred(); let holdRead = false, view;
-    const h = await account({ readSubscription: (_call, current) => { view = current; return holdRead ? read.promise : reply(current); },
+    const h = await account({ subscription: phase === 'checkout' ? { pendingChange: { ...planChangeFixture(), orderId: null, checkoutSessionId: null, orderStatus: null } } : {},
+      readSubscription: (_call, current) => { view = current; return holdRead ? read.promise : reply(current); },
       change: () => phase === 'quote' ? response.promise : reply(planChangeFixture()),
       checkout: () => response.promise,
     });
-    await h.login(); h.get('#target-plan').value = 'professional'; await accountAction(h, 'change-plan').dispatch('click');
-    assert.equal(h.get('#plan-dialog').hidden, false);
-    const pending = h.get('#confirm-plan-change').dispatch('click'); await flush();
+    await h.login(); h.get('#target-plan').value = 'professional'; await h.get('#target-plan').dispatch('change');
+    let pending;
+    if (phase === 'quote') {
+      await accountAction(h, 'change-plan').dispatch('click'); assert.equal(h.get('#plan-dialog').hidden, false);
+      pending = h.get('#confirm-plan-change').dispatch('click');
+    } else pending = accountAction(h, 'change-plan').dispatch('click'); // Already accepted server change: resume its checkout.
+    await flush();
     assert.equal(recoveryControl(h, 'refresh-recovery').disabled, true);
     assert.equal(h.get('#confirm-plan-change').disabled, true); assert.equal(accountAction(h, 'change-plan').disabled, true);
     const before = h.calls.length; await recoveryClick(h, 'refresh-recovery'); assert.equal(h.calls.length, before);
@@ -1472,6 +1484,7 @@ test('plan quote and checkout exclude refresh, and quote retry cannot start whil
     await accountAction(h, 'change-plan').dispatch('click'); await h.get('#confirm-plan-change').dispatch('click');
     assert.equal(h.calls.length, during);
     holdRead = false; read.resolve(reply(view)); await flush();
+    if (phase === 'quote') { h.get('#target-plan').value = 'professional'; await h.get('#target-plan').dispatch('change'); }
     assert.equal(accountAction(h, 'change-plan').disabled, false); assert.equal(h.get('#confirm-plan-change').disabled, phase === 'checkout');
     h.get('#target-plan').value = 'professional'; await accountAction(h, 'change-plan').dispatch('click');
     if (phase === 'quote') await h.get('#confirm-plan-change').dispatch('click');

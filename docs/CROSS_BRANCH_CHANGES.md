@@ -1,5 +1,24 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-30 — Contrato del destino pagado y período futuro (sólo staging)
+
+- Mi cuenta reutiliza el diálogo contractual para revisar y aceptar cambios de
+  suscripciones pagadas. Consume `quoted/review_contract` y GET/POST
+  `/v1/me/subscription/changes/:changeId/contract`. Comprueba empresa/suscripción,
+  cambio, origen, destino, ajuste, fechas y hashes; no reutiliza el contrato
+  inicial como aprobación de otro plan ni envía aceptación automáticamente.
+- La aceptación habilita el checkout del mismo cambio o su programación al
+  corte. La reanudación y la constancia conservan ese destino. Un período
+  pagado que aún no empieza explica la fecha de disponibilidad y bloquea sólo
+  el cambio de plan; el POS y la renovación mantienen sus controles.
+- Depende del runtime SaaS con Control044/POS062 y
+  `subscriptions.paid-plan-contracts.v1`. Publicar API/borde antes de la web;
+  no promover esta web a producción con el runtime anterior. Ninguna
+  aceptación histórica, política pública ni precio de catálogo se modifica.
+- Validación local:908 pruebas, Astro sin incidencias y build staging38 páginas.
+  La evidencia real de navegador, correos y Sandbox corresponde al integrador;
+  no se equiparan estas pruebas a pagos externos ni se afirma despliegue aún.
+
 ## 2026-11-30 — Estado y vencimiento de la compra durante la prueba
 
 - Sólo el panel de elección de compra presenta la orden con etiquetas españolas

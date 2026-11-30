@@ -1,11 +1,11 @@
 export type PlanChange = {
   subscriptionChangeId: string;
   changeType: "upgrade" | "downgrade";
-  status: "requested" | "quoted" | "pending_payment" | "scheduled" | "failed";
+  status: "requested" | "quoted" | "pending_payment" | "scheduled" | "failed" | "requires_review";
   toPlan: { code: string; name: string };
   quote: { amountMinor: number; currency: "COP"; expiresAt: string | null };
   effectiveAt: string;
-  nextAction: "checkout" | "wait_for_payment" | "wait_for_activation" | "requote" | "wait_for_period_end" | "review";
+  nextAction: "checkout" | "wait_for_payment" | "wait_for_activation" | "requote" | "wait_for_period_end" | "review" | "review_contract";
 };
 export type PendingPlanChange = PlanChange & {
   orderId: string | null;
@@ -21,16 +21,54 @@ const object = (value: unknown): Record<string, unknown> => {
 const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const date = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value));
 const plans = new Set(["basic", "professional", "enterprise", "basic-fe", "professional-fe", "enterprise-fe"]);
+
+// This eligibility applies only to paid plan changes. Renewal and POS keep their
+// existing policy, including a paid interval that starts after the current trial.
+export function paidPlanChangeWindow(start: string | null, end: string | null, now = Date.now()) {
+  const first = Date.parse(start ?? ""), last = Date.parse(end ?? "");
+  if (!date(start) || !date(end) || !Number.isFinite(now) || !Number.isFinite(first) || !Number.isFinite(last) || first >= last) return "invalid";
+  return first > now ? "not_started" : last <= now ? "expired" : "current";
+}
+export function paidPlanDate(value: string) {
+  if (!date(value)) throw invalid();
+  return new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", year: "numeric", month: "long", day: "numeric",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(value)) + " (hora Colombia)";
+}
+export type PlanChangeReview = { change: PlanChange; fromPlanCode: string; currentPeriodStart: string; currentPeriodEnd: string };
+export type PaidContractChange = { changeId: string; changeType: "upgrade" | "downgrade"; fromPlanCode: string; fromPlanName: string;
+  quotedAmountMinor: number; effectiveAt: string; quoteExpiresAt: string; currentPeriodStart: string; currentPeriodEnd: string };
+export function readPaidContractChange(value: unknown, expected?: PlanChangeReview): PaidContractChange {
+  const row = object(value);
+  if (!uuid(row.changeId) || !["upgrade", "downgrade"].includes(row.changeType as string)
+    || typeof row.fromPlanCode !== "string" || !plans.has(row.fromPlanCode) || typeof row.fromPlanName !== "string" || !row.fromPlanName.trim()
+    || !Number.isSafeInteger(row.quotedAmountMinor) || Number(row.quotedAmountMinor) < 0
+    || !date(row.effectiveAt) || !date(row.quoteExpiresAt) || !date(row.currentPeriodStart) || !date(row.currentPeriodEnd)
+    || Date.parse(row.currentPeriodStart) >= Date.parse(row.currentPeriodEnd)
+    || (row.changeType === "downgrade" && (row.quotedAmountMinor !== 0 || Date.parse(row.effectiveAt) !== Date.parse(row.currentPeriodEnd)))
+    || (row.changeType === "upgrade" && (Number(row.quotedAmountMinor) <= 0 || Date.parse(row.effectiveAt) < Date.parse(row.currentPeriodStart)
+      || Date.parse(row.effectiveAt) >= Date.parse(row.currentPeriodEnd)))) throw invalid();
+  if (expected && (row.changeId.toLowerCase() !== expected.change.subscriptionChangeId.toLowerCase()
+    || row.changeType !== expected.change.changeType || row.fromPlanCode !== expected.fromPlanCode
+    || row.quotedAmountMinor !== expected.change.quote.amountMinor
+    || Date.parse(row.effectiveAt) !== Date.parse(expected.change.effectiveAt)
+    || Date.parse(row.quoteExpiresAt) !== Date.parse(expected.change.quote.expiresAt ?? "")
+    || Date.parse(row.currentPeriodStart) !== Date.parse(expected.currentPeriodStart)
+    || Date.parse(row.currentPeriodEnd) !== Date.parse(expected.currentPeriodEnd))) throw invalid();
+  return { ...row } as PaidContractChange;
+}
 export function readPlanChange(value: unknown): PlanChange {
   const row = object(value), plan = object(row.toPlan), quote = object(row.quote);
   if (!uuid(row.subscriptionChangeId) || !["upgrade", "downgrade"].includes(row.changeType as string)
-    || !["requested", "quoted", "pending_payment", "scheduled", "failed"].includes(row.status as string)
+    || !["requested", "quoted", "pending_payment", "scheduled", "failed", "requires_review"].includes(row.status as string)
     || typeof plan.code !== "string" || !plans.has(plan.code) || typeof plan.name !== "string" || !plan.name.trim()
     || !Number.isSafeInteger(quote.amountMinor) || Number(quote.amountMinor) < 0 || quote.currency !== "COP"
     || !(quote.expiresAt === null || date(quote.expiresAt)) || !date(row.effectiveAt)
-    || !["checkout", "wait_for_payment", "wait_for_activation", "requote", "wait_for_period_end", "review"].includes(row.nextAction as string)) throw invalid();
-  if ((["requested", "quoted"].includes(row.status as string) && row.nextAction !== "review")
-    || (["checkout", "requote", "wait_for_payment", "wait_for_activation"].includes(row.nextAction as string) && row.changeType !== "upgrade")
+    || !["checkout", "wait_for_payment", "wait_for_activation", "requote", "wait_for_period_end", "review", "review_contract"].includes(row.nextAction as string)) throw invalid();
+  if ((["requested", "requires_review"].includes(row.status as string) && row.nextAction !== "review")
+    || (row.status === "quoted" && !["review", "review_contract", "requote"].includes(row.nextAction as string))
+    || (row.nextAction === "review_contract" && (row.status !== "quoted" || quote.expiresAt === null))
+    || (["checkout", "wait_for_payment", "wait_for_activation"].includes(row.nextAction as string) && row.changeType !== "upgrade")
+    || (row.nextAction === "requote" && row.changeType === "downgrade" && row.status !== "quoted")
     || (row.nextAction === "checkout" && (row.status !== "pending_payment" || quote.amountMinor === 0 || quote.expiresAt === null))
     || (row.nextAction === "wait_for_period_end" && (row.changeType !== "downgrade" || row.status !== "scheduled"))) throw invalid();
   return { subscriptionChangeId: row.subscriptionChangeId, changeType: row.changeType as PlanChange["changeType"],
