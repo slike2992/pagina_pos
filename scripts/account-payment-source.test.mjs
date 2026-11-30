@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
+import { trialPurchaseFixture } from './trial-purchase-fixture.mjs';
 
 // Run the production TypeScript and entire account controller. No provider code,
 // HTTP request, real timer, local configuration, or payment data is used here.
@@ -16,6 +17,7 @@ const recoveryCode = compile(await readFile(new URL('../src/lib/subscription-rec
 const plansCode = compile(await readFile(new URL('../src/lib/account-plans.ts', import.meta.url), 'utf8'));
 const upgradeCode = compile(await readFile(new URL('../src/lib/subscription-upgrade.ts', import.meta.url), 'utf8'));
 const trialCode = compile(await readFile(new URL('../src/lib/subscription-trial.ts', import.meta.url), 'utf8'));
+const trialPurchaseCode = compile(await readFile(new URL('../src/lib/trial-purchase.ts', import.meta.url), 'utf8'));
 const portalCode = compile(await readFile(new URL('../src/lib/portal-return.ts', import.meta.url), 'utf8'));
 const contractCode = compile(await readFile(new URL('../src/lib/customer-contract.ts', import.meta.url), 'utf8'));
 const page = await readFile(new URL('../src/pages/cuenta.astro', import.meta.url), 'utf8');
@@ -165,6 +167,8 @@ async function account(options = {}) {
     } };
   }
   const selectors = ['#login-form', '.status', '#tenant-field', '#tenant', '.account-panel', '.account-status',
+    "[data-section='trial-purchase']", '#trial-purchase-plan', "[data-action='choose-trial-plan']", "[data-action='refresh-trial-purchase']",
+    ...['trial-plan-name','trial-purchase-choice','trial-purchase-preview','trial-purchase-status','trial-purchase-blocking','trial-purchase-resources','trial-purchase-order'].map(name => `[data-field='${name}']`),
     "[data-section='subscription-trial']", "[data-action='contract-trial']", "[data-action='trial-payment-result']", "[data-action='refresh-trial-payment']", "[data-field='trial-payment']", "[data-field='trial-summary']", "[data-field='trial-guidance']", "[data-field='trial-start']", "[data-field='trial-end']",
     "[data-section='fiscal-onboarding']", "[data-action='configure-fiscal']", "[data-field='fiscal-plan-guidance']", "[data-field='fiscal-setup-steps']",
     "[data-action='open-pos']", "[data-action='cancel']", "[data-action='reactivate']", '#cancel-dialog',
@@ -245,6 +249,7 @@ async function account(options = {}) {
         tenant: { ...tenant } });
     }
     if (path === '/v1/me/subscription') return options.readSubscription ? options.readSubscription(call, subscription) : reply(subscription);
+    if (path === '/v1/me/subscription/trial-purchase') return reply(trialPurchaseFixture(subscription));
     if (path === '/v1/me/customer-contract' && options.contract) {
       if (call.method === 'POST') {
         const response = options.acceptContract ? await options.acceptContract(call) : reply(contractAcceptanceFixture());
@@ -293,11 +298,12 @@ async function account(options = {}) {
     if (name.endsWith('customer-billing')) return { bindCustomerBilling: () => ({ reset() {}, refresh() {} }) };
     if (name === '../lib/customer-support') return { bindCustomerSupport: () => ({ reset() {}, refresh() {} }) };
     if (name === '../lib/customer-contract') return options.contract
-      ? h.module(contractCode, name => name === '../scripts/client-idempotency' ? idempotency : assert.fail(name))
+      ? h.module(contractCode, name => name === '../scripts/client-idempotency' ? idempotency : name === './trial-purchase' ? h.module(trialPurchaseCode) : assert.fail(name))
       : { bindCustomerContract: () => ({ reset() {}, refresh() {}, beforeCheckout: async () => true, canContinue: () => true, beforeOperation: async () => true, canOperate: () => true }) };
     if (name === '../lib/account-plans') return h.module(plansCode);
     if (name === '../lib/subscription-upgrade') return h.module(upgradeCode, name => assert.fail(name));
     if (name === '../lib/subscription-trial') return h.module(trialCode, name => assert.fail(name));
+    if (name === '../lib/trial-purchase') return h.module(trialPurchaseCode);
     if (name === '../lib/portal-return') return h.module(portalCode);
     assert.fail(`unexpected controller import: ${name}`);
   });

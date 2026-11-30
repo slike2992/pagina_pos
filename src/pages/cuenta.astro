@@ -36,6 +36,25 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           <div><dt>Fin de la prueba (UTC)</dt><dd data-field="trial-end"></dd></div>
         </dl>
         <p data-field="trial-guidance"></p>
+        <section data-section="trial-purchase" hidden aria-labelledby="trial-purchase-heading">
+          <h4 id="trial-purchase-heading">Plan que vas a contratar</h4>
+          <p>Plan en prueba: <strong data-field="trial-plan-name"></strong>. Elegir otro plan conserva tus datos, el plan de prueba y sus fechas hasta que el servidor aplique el pago.</p>
+          <p data-field="trial-purchase-choice"></p>
+          <div class="field">
+            <label for="trial-purchase-plan">Elegir el plan de compra</label>
+            <select id="trial-purchase-plan" disabled aria-describedby="trial-purchase-status"><option value="">Consulta los planes disponibles</option></select>
+          </div>
+          <p data-field="trial-purchase-preview"></p>
+          <div class="actions">
+            <button class="button secondary" data-action="choose-trial-plan" type="button" disabled>Elegir este plan</button>
+            <button class="button secondary" data-action="refresh-trial-purchase" type="button">Actualizar elección y capacidades</button>
+          </div>
+          <p id="trial-purchase-status" data-field="trial-purchase-status" role="status" aria-live="polite"></p>
+          <p data-field="trial-purchase-blocking" role="status" aria-live="polite"></p>
+          <ul data-field="trial-purchase-resources" aria-label="Uso y capacidades del plan elegido"></ul>
+          <p data-field="trial-purchase-order"></p>
+          <p>Las excepciones autorizadas en Control se comprueban al actualizar. No se eliminan datos ni se cancela un enlace de pago desde esta elección. Al preparar el checkout, el POS reserva la capacidad del destino durante el pago para evitar que se exceda.</p>
+        </section>
         <p data-field="trial-payment" role="status" aria-live="polite" hidden></p>
         <div class="actions">
           <button class="button" data-action="contract-trial" type="button" hidden disabled>Contratar plan</button>
@@ -159,6 +178,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     import { createIdempotencyKey } from "../scripts/client-idempotency";
     import { prepareWompiSession } from "../lib/wompi-client";
     import { readSubscriptionTrial, readTrialCheckout, trialPaymentPresentation, type SubscriptionTrial } from "../lib/subscription-trial";
+    import { bindTrialPurchase } from "../lib/trial-purchase";
     import { loadAccountPlans, selectAccountPlan, renderAccountPlans, type AccountPlanCatalog } from "../lib/account-plans";
     import { readPendingPlanChange, readPlanChange, readUpgradeCheckout, UpgradeValidationError, type PlanChange } from "../lib/subscription-upgrade";
     import { readRenewalIssue, readRecoveryOffer, readRecoveryCheckout, recoveryAmount, recoveryDate, recoveryPeriodText, rememberRecoveryCheckout, type RenewalIssue, type RecoveryOffer, type RecoveryCheckout } from "../lib/subscription-recovery";
@@ -224,6 +244,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     let changeIdempotencyKey = "";
     let checkoutIdempotencyKey = "";
     let trialCheckoutKey = "";
+    let trialCheckoutChoice = "";
     let trialCheckoutNavigated = false;
     let posSetupIntent = false;
     let paymentSourceConfig: PaymentSourceConfig | null = null;
@@ -241,6 +262,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     let renewalBusy = false;
     let subscriptionRefreshing = false;
     let planBusy = false;
+    let trialPurchaseBusy = false;
     let catalogBusy = false;
     let catalogGeneration = 0;
     let planCatalog: AccountPlanCatalog | null = null;
@@ -258,7 +280,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     const customerContract = bindCustomerContract(root, {
       apiUrl,
       requestedContractId: linkedId("contract", "case"),
-      getContext: () => accessToken && accountLogin && currentSubscription && !subscriptionRefreshing
+      getContext: () => accessToken && accountLogin && currentSubscription && !subscriptionRefreshing && !trialPurchaseBusy
         && ["owner", "admin", "billing", "member"].includes(accountLogin.tenant.role)
         ? { accessToken, tenantId: accountLogin.tenant.tenantId, subscriptionId: currentSubscription.subscriptionId,
           session: currentSubscription, canContract: ["owner", "admin", "billing"].includes(accountLogin.tenant.role) }
@@ -270,6 +292,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         await continuation?.();
       },
       onOperate: () => openPos(null, posSetupIntent, true),
+      getPurchaseChoice: () => hasOpenTrial() ? trialPurchase.getChoice() : undefined,
+      onStateChange: () => renderAccountActions(),
     });
     const customerBilling = bindCustomerBilling(root, {
       apiUrl,
@@ -358,7 +382,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       const paymentView = trialPaymentPresentation(trial?.payment);
       trialContract.textContent = paymentView.label;
       const trialPaymentConfirmed = trial?.payment?.status === "approved" || trial?.payment?.status === "fulfilled";
-      trialContract.disabled = trialContract.hidden || trialPaymentConfirmed || subscriptionRefreshing || planBusy || renewalBusy || paymentSourceBusy;
+      trialContract.disabled = trialContract.hidden || trialPaymentConfirmed || subscriptionRefreshing || planBusy || renewalBusy || paymentSourceBusy
+        || posBusy || recoveryBusy || trialPurchaseBusy || !trialPurchase.canCheckout();
       field("trial-payment").textContent = paymentView.detail;
       field("trial-payment").hidden = !trial || !paymentView.detail;
       trialPaymentResult.hidden = !trial || !paymentView.resultHref || !accountLogin || !["owner", "admin", "billing"].includes(accountLogin.tenant.role);
@@ -375,7 +400,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           : "Este plan no incluye electrónica. Puedes vender con documentos POS. Si la necesitas, elige un plan con electrónica en Cambiar plan.";
       field("fiscal-setup-steps").hidden = !fiscalVisible || !publishedPlan?.electronicInvoicing;
       fiscalSetupButton.hidden = !fiscalVisible || !publishedPlan?.electronicInvoicing || !["owner", "admin"].includes(accountLogin!.tenant.role);
-      fiscalSetupButton.disabled = fiscalSetupButton.hidden || !canOpenPos() || subscriptionRefreshing || posBusy;
+      fiscalSetupButton.disabled = fiscalSetupButton.hidden || !canOpenPos() || subscriptionRefreshing || posBusy || trialPurchaseBusy;
       const managementAllowed = canManageRenewal();
       const scheduled = renewalScheduled();
       cancelButton.hidden = !managementAllowed || scheduled;
@@ -383,7 +408,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       confirmCancel.disabled = subscriptionRefreshing || renewalBusy || cancelButton.hidden;
       reactivateButton.hidden = !managementAllowed || !scheduled;
       reactivateButton.disabled = subscriptionRefreshing || renewalBusy || reactivateButton.hidden;
-      recoveryRefresh.disabled = recoveryBusy || renewalBusy || posBusy || paymentSourceBusy || planBusy;
+      recoveryRefresh.disabled = recoveryBusy || renewalBusy || posBusy || paymentSourceBusy || planBusy || trialPurchaseBusy;
       const planAllowed = Boolean(accountLogin && currentSubscription && !planSection.hidden
         && ["owner", "admin", "billing"].includes(accountLogin.tenant.role));
       const pendingAction = pendingChange?.nextAction;
@@ -408,7 +433,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         ? `Cambio a ${pendingChange.toPlan.name}. ${pendingChange.nextAction === "requote" ? "Cotización anterior" : "Importe cotizado"}: ${recoveryAmount(pendingChange.quote.amountMinor, pendingChange.quote.currency)}. ${pendingMessages[pendingChange.nextAction]}` : "");
       pendingPlanRefresh.disabled = subscriptionRefreshing || recoveryBusy || renewalBusy || posBusy || paymentSourceBusy || planBusy;
       retryPlans.disabled = catalogBusy || subscriptionRefreshing || planBusy;
-      if (canOpenPos() && !posBusy && !subscriptionRefreshing) {
+      if (canOpenPos() && !posBusy && !subscriptionRefreshing && !trialPurchaseBusy) {
         posLink.href = posUrl;
         posLink.removeAttribute("aria-disabled");
         posLink.removeAttribute("tabindex");
@@ -428,6 +453,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       }
       field("access-guidance").textContent = messages.join(" ");
       field("access-guidance").hidden = messages.length === 0;
+      trialPurchase.render();
     };
 
     const renderAccount = (login: LoginResult, subscription: Subscription) => {
@@ -453,6 +479,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       if (accountLogin !== login) { posBusy = false; renewalBusy = false; }
       accountLogin = login;
       currentSubscription = { ...subscription, renewalIssue: issue, trial };
+      trialPurchase.reset();
       renewalIssueSection.hidden = !issue;
       field("renewal-issue-amount").textContent = issue ? recoveryAmount(issue.amountMinor, issue.currency) : "";
       field("renewal-issue-period").textContent = issue ? recoveryPeriodText(issue) : "";
@@ -480,9 +507,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       loginForm.hidden = true;
       panel.hidden = false;
       void refreshPlanCatalog();
-      void customerContract.refresh();
+      if (!hasOpenTrial() || !canManage) void customerContract.refresh();
       void customerSupport.refresh();
       void customerBilling.refresh();
+      if (!subscriptionRefreshing) void trialPurchase.refresh();
     };
 
     const refreshPlanCatalog = async () => {
@@ -533,6 +561,22 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       reviewedPlan = null; changeIdempotencyKey = "";
     });
 
+    const trialPurchase = bindTrialPurchase(root, {
+      apiUrl, createKey: createIdempotencyKey, getCatalog: () => planCatalog, renderPlans: renderAccountPlans,
+      getContext: () => accessToken && accountLogin && currentSubscription && !subscriptionRefreshing && hasOpenTrial()
+        && ["owner", "admin", "billing"].includes(accountLogin.tenant.role)
+        ? { accessToken, tenantId:accountLogin.tenant.tenantId, subscriptionId:currentSubscription.subscriptionId,
+          session:currentSubscription, trialPlanCode:currentSubscription.plan.code,
+          currency:currentSubscription.price.currency, billingInterval:currentSubscription.price.billingInterval } : null,
+      isBlocked: () => subscriptionRefreshing || planBusy || recoveryBusy || renewalBusy || paymentSourceBusy || posBusy
+        || Boolean(customerContract.isEngaged?.()),
+      refreshCatalog: refreshPlanCatalog,
+      onUnauthorized: () => resetAccount("La sesión no es válida o expiró. Vuelve a iniciar sesión."),
+      onInvalidate: () => { contractCheckoutContinuation = null; customerContract.reset(); },
+      reloadContract: () => customerContract.refresh(),
+      onBusy: busy => { trialPurchaseBusy = busy; renderAccountActions(); },
+    });
+
     const clearRecoveryLinks = () => {
       recoveryCheckout = null;
       recoveryPay.hidden = true;
@@ -547,7 +591,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     };
     const loadRecoveryOffer = async (refreshSubscription = false) => {
       if (recoveryBusy || !accessToken || !currentSubscription || !accountLogin) return;
-      if (refreshSubscription && (renewalBusy || posBusy || paymentSourceBusy || planBusy)) return;
+      if (refreshSubscription && (renewalBusy || posBusy || paymentSourceBusy || planBusy || trialPurchaseBusy)) return;
       const token = accessToken;
       const generation = ++recoveryGeneration;
       contractCheckoutContinuation = null;
@@ -660,7 +704,11 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         if (isCurrent()) {
           recoveryBusy = false;
           subscriptionRefreshing = false;
-          if (refreshSubscription) { void customerContract.refresh(); void customerSupport.refresh(); void customerBilling.refresh(); }
+          if (refreshSubscription) {
+            if (!hasOpenTrial() || !accountLogin || !["owner", "admin", "billing"].includes(accountLogin.tenant.role)) void customerContract.refresh();
+            void customerSupport.refresh(); void customerBilling.refresh();
+          }
+          if (refreshSubscription) void trialPurchase.refresh();
           if (refreshSubscription) sourceControls.forEach((control, index) => { control.disabled = sourceDisabled[index]; });
           renderAccountActions();
           recoveryRefresh.setAttribute("aria-busy", "false");
@@ -807,6 +855,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
 
     loginForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      trialPurchase.reset();
       customerContract.reset(); customerSupport.reset(); customerBilling.reset();
       const generation = ++loginGeneration;
       const isCurrent = () => generation === loginGeneration;
@@ -1156,7 +1205,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     });
     const openPos = async (event: Event | null, setup = false, afterAcceptance = false) => {
       event?.preventDefault();
-      if (subscriptionRefreshing || posBusy || !canOpenPos() || posLink.getAttribute("aria-disabled") === "true") return;
+      if (subscriptionRefreshing || trialPurchaseBusy || posBusy || !canOpenPos() || posLink.getAttribute("aria-disabled") === "true") return;
       if (setup && (fiscalSetupButton.hidden || fiscalSetupButton.disabled)) return;
       if (afterAcceptance && !customerContract.canOperate()) return;
       if (!afterAcceptance) posSetupIntent = setup;
@@ -1203,11 +1252,14 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     fiscalSetupButton.addEventListener("click", (event) => openPos(event, true));
 
     const startTrialCheckout = async (afterAcceptance = false) => {
-      if (subscriptionRefreshing || planBusy || !accessToken || !accountLogin || !currentSubscription
+      if (subscriptionRefreshing || trialPurchaseBusy || planBusy || posBusy || recoveryBusy || renewalBusy || paymentSourceBusy
+        || !accessToken || !accountLogin || !currentSubscription
         || ["approved", "fulfilled"].includes(currentSubscription.trial?.payment?.status ?? "")
-        || !hasOpenTrial() || !currentSubscription.trial?.canConvert || trialContract.hidden) return;
+        || !hasOpenTrial() || !currentSubscription.trial?.canConvert || trialContract.hidden || !trialPurchase.canCheckout()) return;
       const token = accessToken, login = accountLogin, subscription = currentSubscription;
-      const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription;
+      const purchase = trialPurchase.getChoice()!;
+      const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription
+        && trialPurchase.getChoice() === purchase && trialPurchase.canCheckout();
       planBusy = true;
       if (afterAcceptance && !customerContract.canContinue()) { planBusy = false; return; }
       renderAccountActions();
@@ -1221,16 +1273,18 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           if (contractCheckoutContinuation === continuation) contractCheckoutContinuation = null;
         }
         if (!isCurrent() || !customerContract.canContinue()) return;
+        const purchaseSnapshot = JSON.stringify(purchase);
+        if (trialCheckoutChoice !== purchaseSnapshot) { trialCheckoutKey = ""; trialCheckoutChoice = purchaseSnapshot; }
         if (!trialCheckoutKey) trialCheckoutKey = createIdempotencyKey();
         const response = await requestResult(() => fetch(`${apiUrl}/v1/me/subscription/trial-checkout`, {
           method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "idempotency-key": trialCheckoutKey },
-          body: JSON.stringify({ subscriptionId: subscription.subscriptionId }),
+          body: JSON.stringify({ subscriptionId: subscription.subscriptionId, purchaseRevision:purchase.revision }),
         }), unconfirmed);
         if (stopOnUnauthorized(response, isCurrent)) return;
         const body = await requestResult(() => response.json(), unconfirmed);
         if (!isCurrent()) return;
         if (!response.ok) throw body;
-        const checkout = readTrialCheckout(body, location.origin);
+        const checkout = readTrialCheckout(body, location.origin, purchase);
         trialCheckoutNavigated = true;
         navigating = true;
         location.assign(checkout.checkoutUrl);
@@ -1245,14 +1299,16 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     trialContract.addEventListener("click", () => startTrialCheckout());
     trialPaymentRefresh.addEventListener("click", () => { void loadRecoveryOffer(true); });
     window.addEventListener("pageshow", (event) => {
-      if (!event.persisted || !trialCheckoutNavigated || !accessToken || !accountLogin) return;
+      if (!event.persisted || !trialCheckoutNavigated && !posBusy || !accessToken || !accountLogin) return;
       trialCheckoutNavigated = false;
       trialCheckoutKey = "";
       planBusy = false;
+      posBusy = false;
       void loadRecoveryOffer(true);
     });
     const resetAccount = (message = "") => {
       contractCheckoutContinuation = null;
+      trialPurchase.reset();
       customerContract.reset(); customerSupport.reset(); customerBilling.reset();
       loginGeneration++;
       catalogGeneration++;
@@ -1297,6 +1353,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       trialCheckoutKey = "";
       trialCheckoutNavigated = false;
       paymentSourceConfig = null;
+      trialCheckoutChoice = "";
       paymentSourceBusy = false;
       paymentSourceAttempt = "";
       termsAcceptance.checked = false;
@@ -1323,6 +1380,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     const resumePortalSession = async () => {
       const url = new URL(location.href);
       if (!url.searchParams.has("from") && !new URLSearchParams(url.hash.slice(1)).has("portal-ticket")) return;
+      trialPurchase.reset();
       customerContract.reset(); customerSupport.reset(); customerBilling.reset();
       const generation = ++loginGeneration;
       const isCurrent = () => generation === loginGeneration;

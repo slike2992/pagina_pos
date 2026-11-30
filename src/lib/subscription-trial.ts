@@ -62,12 +62,13 @@ export function trialPaymentPresentation(payment?: TrialPayment | null) {
   return { label: "Revisar contratación", detail: `Consulta el estado del pago ${payment.reference} antes de continuar.`, resultHref };
 }
 
-export function readTrialCheckout(value: unknown, origin: string): { checkoutSessionId: string; checkoutUrl: string } {
+export function readTrialCheckout(value: unknown, origin: string, choice?: {amountMinor:number; currency:string}): { checkoutSessionId: string; checkoutUrl: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const row = value as Record<string, unknown>;
   if (!uuid(row.checkoutSessionId) || !uuid(row.orderId) || row.provider !== "wompi"
     || !Number.isSafeInteger(row.amountInCents) || Number(row.amountInCents) <= 0 || row.currency !== "COP"
     || !date(row.expirationTime) || Date.parse(row.expirationTime) <= Date.now() || typeof row.checkoutUrl !== "string") throw invalid();
+  if (choice && (row.amountInCents !== choice.amountMinor || row.currency !== choice.currency)) throw invalid();
   const url = new URL(row.checkoutUrl);
   if (url.origin !== "https://checkout.wompi.co" || url.pathname !== "/p/" || url.username || url.password || url.hash) throw invalid();
   const redirects = url.searchParams.getAll("redirect-url");

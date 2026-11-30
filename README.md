@@ -35,6 +35,13 @@ salida directa a Mi cuenta; al volver con Atrás se actualiza la sesión en memo
 La API revalida el historial bajo locks; la web no declara elegible un pago por
 su retorno ni por un estado guardado localmente. Ver docs/CROSS_BRANCH_CHANGES.md.
 
+Elección de otro plan durante la prueba, preparada para staging: Mi cuenta separa
+el plan de prueba del que se va a contratar. Requiere la API trial-purchase del
+integrador; valida capacidades, excepciones y seguridad de pagos en el servidor,
+recarga el contrato tras guardar y envía la revisión elegida al checkout existente.
+La elección no cambia la suscripción ni borra datos. Ver
+[recorrido y compatibilidad](docs/TRIAL_PLAN_PURCHASE_2026-11-29.md).
+
 
 SLA/ANS versionado del 28 de noviembre: [fuentes, rutas y QA](docs/LEGAL_SLA_2026-11-28.md).
 `PUBLIC_REGISTRATION_LEGAL_VERSION=2026-11-28-prueba-minima-qa`, con el origen

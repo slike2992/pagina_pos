@@ -1,5 +1,55 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-30 — Estado y vencimiento de la compra durante la prueba
+
+- Sólo el panel de elección de compra presenta la orden con etiquetas españolas
+  y su vencimiento en `YYYY-MM-DD HH:mm:ss (hora Colombia)`, zona America/Bogota,
+  siguiendo el formato existente de facturación. Un estado nuevo se muestra como
+  «Estado por confirmar», sin exponer el código ni inferir permisos de pago.
+- El motivo informado por la API conserva su puntuación final al añadir la
+  orientación para continuar el pago vigente; no se duplica el punto. Se mantienen
+  referencia, datos originales y los flags autoritativos de la misma respuesta.
+- Consumidor: panel de compra durante la prueba en Mi cuenta. No cambia el DTO,
+  los endpoints, la autenticación, SSO, el checkout, los importes ni las fechas
+  originales de prueba o sus otros formatos. Sin dependencias o migraciones nuevas.
+- QA local Node24.22.1/pnpm11.25.0:322 pruebas enfocadas aprobadas; `qa:web` con
+  perfil staging pasa Astro100 archivos sin errores, advertencias o hints,
+  build38 páginas y853/853 pruebas. Cubre estados desconocidos, cambio de día en
+  Colombia, offsets ISO y puntuación, preservando las autorizaciones del servidor.
+  La revisión visual de este ajuste queda para el navegador del integrador;
+  este bloque no usa VM/CUA ni despliega en staging o producción.
+
+## 2026-11-29 — Elección de compra durante la prueba (preparación para staging)
+
+- Mi cuenta conserva el plan y fechas de prueba y presenta por separado el plan
+  que se va a contratar, con elección explícita entre los seis planes publicados,
+  precio completo sin prorrateo, uso/capacidades y excepciones efectivas de Control.
+- Consume GET/PUT `/v1/me/subscription/trial-purchase`. PUT envía únicamente
+  `targetPlanCode` y `expectedRevision`, con autenticación e idempotencia. No cambia
+  la suscripción, borra datos, cancela enlaces ni ordena un pago. Los flags
+  `canSelect`/`canCheckout`, recursos y bloqueos proceden de la API compatible.
+- Tras guardar se vuelve a consultar el contrato. La oferta debe coincidir con
+  plan, priceId, importe, moneda y periodicidad elegidos; las constancias históricas
+  y la aceptación operativa gratuita siguen independientes. Checkout conserva su
+  endpoint y subscriptionId y añade `purchaseRevision` siempre desde la nueva UI.
+  Su respuesta debe mantener el importe completo elegido antes de abrir Wompi.
+- Consumidores: API SaaS, contratación, capacidades/overrides de Control y reserva
+  de capacidad en POS durante un pago, que implementa el integrador por separado.
+  Publicar primero la API/proxy compatibles; la web falla cerrada si la vista no
+  puede verificarse. Sin migraciones, versiones legales, precios, claves ni cambios
+  de producción desde este bloque web. No se comparte sesión con Control.
+- Estado en memoria por sesión/tenant/suscripción; respuestas tardías se descartan,
+  no hay replay automático y un PUT incierto exige consulta explícita. El refresh
+  de elección permite volver a comprobar una excepción de Control. No reinicia un
+  formulario contractual abierto ni reutiliza una oferta del destino anterior.
+- Entrega limitada al commit y push propios de `codex/web-trial-plan-purchase-20261129`,
+  sin integrar develop/main ni desplegar. Astro100 archivos sin incidencias,
+  build staging38 páginas y850/850 pruebas locales (438 enfocadas) aprobados.
+  Código/pruebas coincidentes por SHA256 con la evidencia validada; sólo se
+  completa después la documentación de entrega. Comandos y límites en
+  [compra durante la prueba](TRIAL_PLAN_PURCHASE_2026-11-29.md). No se usó navegador
+  o VM: el build Ubuntu y la aceptación conectada permanecen pendientes del integrador.
+
 ## 2026-11-29 — PR4 integrado y continuidad de desarrollo
 
 - PR4 integrado mediante squash estándar en main
