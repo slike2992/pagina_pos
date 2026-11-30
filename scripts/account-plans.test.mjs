@@ -747,6 +747,49 @@ for(const status of ['pending','unresolved','approved']) test(`a ${status} order
   assert.match(h.get("[data-field='trial-purchase-order']").textContent,/QA-ORDER/);
 });
 
+test('trial purchase order states are Spanish and unknown states never leak their raw codes or change server permissions',async()=>{
+  for(const [status,label] of [['draft','En preparación'],['pending','Pendiente'],['pending_payment','Pago pendiente'],
+    ['paid','Pago confirmado'],['approved','Pago confirmado'],['fulfilled','Orden completada'],['declined','Pago rechazado'],
+    ['expired','Orden vencida'],['cancelled','Pago cancelado'],['refunded','Pago reembolsado'],
+    ['partially_refunded','Pago reembolsado parcialmente'],['future_order_status','Estado por confirmar'],['constructor','Estado por confirmar']]) {
+    const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{
+      canSelect:false,canCheckout:true,currentOrder:{orderId:trialReceipt().orderId,reference:'QA-ORDER',status,expiresAt:'2026-12-01T18:01:34.683Z'},
+    }))});await h.login();
+    assert.equal(h.get("[data-field='trial-purchase-order']").textContent,
+      `Orden QA-ORDER: ${label}. Vencimiento 2026-12-01 13:01:34 (hora Colombia). No se cancela al elegir otro plan; el servidor decide cuándo es seguro cambiar.`);
+    assert.equal(h.get('#trial-purchase-plan').disabled,true);
+    assert.equal(h.get("[data-action='contract-trial']").disabled,false);
+    assert.equal(purchaseCalls(h,'PUT').length,0);assert.equal(h.navigations.length,0);
+  }
+});
+
+test('trial purchase expiration uses Colombia time across midnight and ISO offsets without rewriting trial dates',async()=>{
+  for(const expiresAt of ['2026-12-01T01:01:34.683Z','2026-12-01T03:01:34.683+02:00']) {
+    const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{
+      currentOrder:{orderId:trialReceipt().orderId,reference:'QA-DATE',status:'pending_payment',expiresAt},
+    }))});const dates=plain(h.model.trial);await h.login();
+    const displayed=h.get("[data-field='trial-purchase-order']").textContent;
+    assert.match(displayed,/Vencimiento 2026-11-30 20:01:34 \(hora Colombia\)\./);
+    assert.doesNotMatch(displayed,/T\d\d:\d\d|\.683|pending_payment/);
+    assert.deepEqual(h.model.trial,dates);
+  }
+});
+
+test('trial purchase composes server reasons with one sentence boundary and retains existing punctuation',async()=>{
+  for(const [reason,sentence] of [['Hay un enlace vigente','Hay un enlace vigente.'],['Hay un enlace vigente.','Hay un enlace vigente.'],
+    ['  Hay un enlace vigente.  ','Hay un enlace vigente.'],['Consulta su estado!','Consulta su estado!'],['¿Hay un pago pendiente?','¿Hay un pago pendiente?']]) {
+    for(const canCheckout of [true,false]) {
+      const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{
+        canSelect:false,canCheckout,blockingReason:reason,
+      }))});await h.login();
+      assert.equal(h.get("[data-field='trial-purchase-blocking']").textContent,canCheckout
+        ? `No puedes cambiar la elección en este momento: ${sentence} Puedes continuar el pago vigente.`
+        : `Motivo indicado por el servidor: ${sentence}`);
+      assert.equal(h.get("[data-action='contract-trial']").disabled,!canCheckout);
+    }
+  }
+});
+
 test('uncertain PUT is never replayed and an explicit verified retry retains the exact payload and key',async()=>{
   let saves=0;
   const h=browser({subscription:trialSubscription(),trialPurchase:(call,model)=>{

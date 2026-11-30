@@ -17,6 +17,18 @@ export type TrialPurchaseContext = Readonly<{
 }>;
 const codes = new Set(["basic", "professional", "enterprise", "basic-fe", "professional-fe", "enterprise-fe"]);
 const resourceNames = { "users.max": "Usuarios", "branches.max": "Sucursales", "registers.max": "Cajas", "items.max": "Ítems" };
+const orderStatusLabels: Record<string, string> = {
+  draft: "En preparación", pending: "Pendiente", pending_payment: "Pago pendiente",
+  paid: "Pago confirmado", approved: "Pago confirmado", fulfilled: "Orden completada",
+  declined: "Pago rechazado", expired: "Orden vencida", cancelled: "Pago cancelado",
+  refunded: "Pago reembolsado", partially_refunded: "Pago reembolsado parcialmente",
+};
+const orderStatusLabel = (status: string) => Object.hasOwn(orderStatusLabels, status) ? orderStatusLabels[status] : "Estado por confirmar";
+const orderExpiration = (value: string) => new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "America/Bogota", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+}).format(new Date(value)) + " (hora Colombia)";
+const sentence = (value: string) => /[.!?…]$/.test(value) ? value : `${value}.`;
 const invalid = () => new Error("No pudimos verificar el plan que vas a contratar. Actualiza la elección antes de continuar.");
 const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
@@ -112,10 +124,11 @@ export function bindTrialPurchase(root: HTMLElement, options: {
     const proposed = catalog?.plans.find(plan => plan.code === draft);
     get("[data-field='trial-purchase-preview']").textContent = proposed && next && draft !== next.choice.planCode
       ? `Precio publicado de ${proposed.name}: ${amount(proposed)}. Pulsa Elegir este plan para validar la elección y sus capacidades con el servidor.` : "";
-    get("[data-field='trial-purchase-blocking']").textContent = next?.blockingReason
+    const blockingReason = next?.blockingReason?.trim();
+    get("[data-field='trial-purchase-blocking']").textContent = next && blockingReason
       ? next.canCheckout && !next.canSelect && !next.converted && next.resources.every(item => item.fits)
-        ? `No puedes cambiar la elección en este momento: ${next.blockingReason}. Puedes continuar el pago vigente.`
-        : `Motivo indicado por el servidor: ${next.blockingReason}`
+        ? `No puedes cambiar la elección en este momento: ${sentence(blockingReason)} Puedes continuar el pago vigente.`
+        : `Motivo indicado por el servidor: ${sentence(blockingReason)}`
       : next && !next.canCheckout ? "El servidor todavía no permite preparar el pago. Actualiza la elección para consultar su estado." : "";
     const resources = get("[data-field='trial-purchase-resources']");
     resources.replaceChildren();
@@ -126,7 +139,7 @@ export function bindTrialPurchase(root: HTMLElement, options: {
     }
     const order = next?.currentOrder;
     get("[data-field='trial-purchase-order']").textContent = order
-      ? `Orden ${order.reference}: ${order.status}. Vencimiento ${new Date(order.expiresAt).toISOString()}. No se cancela al elegir otro plan; el servidor decide cuándo es seguro cambiar.` : "";
+      ? `Orden ${order.reference}: ${orderStatusLabel(order.status)}. Vencimiento ${orderExpiration(order.expiresAt)}. No se cancela al elegir otro plan; el servidor decide cuándo es seguro cambiar.` : "";
   };
   const setBusy = (value: boolean) => { busy = value; options.onBusy(value); render(); };
   const reset = () => {

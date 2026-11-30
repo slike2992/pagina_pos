@@ -1,5 +1,24 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-30 — Estado y vencimiento de la compra durante la prueba
+
+- Sólo el panel de elección de compra presenta la orden con etiquetas españolas
+  y su vencimiento en `YYYY-MM-DD HH:mm:ss (hora Colombia)`, zona America/Bogota,
+  siguiendo el formato existente de facturación. Un estado nuevo se muestra como
+  «Estado por confirmar», sin exponer el código ni inferir permisos de pago.
+- El motivo informado por la API conserva su puntuación final al añadir la
+  orientación para continuar el pago vigente; no se duplica el punto. Se mantienen
+  referencia, datos originales y los flags autoritativos de la misma respuesta.
+- Consumidor: panel de compra durante la prueba en Mi cuenta. No cambia el DTO,
+  los endpoints, la autenticación, SSO, el checkout, los importes ni las fechas
+  originales de prueba o sus otros formatos. Sin dependencias o migraciones nuevas.
+- QA local Node24.22.1/pnpm11.25.0:322 pruebas enfocadas aprobadas; `qa:web` con
+  perfil staging pasa Astro100 archivos sin errores, advertencias o hints,
+  build38 páginas y853/853 pruebas. Cubre estados desconocidos, cambio de día en
+  Colombia, offsets ISO y puntuación, preservando las autorizaciones del servidor.
+  La revisión visual de este ajuste queda para el navegador del integrador;
+  este bloque no usa VM/CUA ni despliega en staging o producción.
+
 ## 2026-11-29 — Elección de compra durante la prueba (preparación para staging)
 
 - Mi cuenta conserva el plan y fechas de prueba y presenta por separado el plan
