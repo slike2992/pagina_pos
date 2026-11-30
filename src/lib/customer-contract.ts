@@ -1,11 +1,12 @@
 import { createIdempotencyKey } from "../scripts/client-idempotency";
 import { trialPurchaseOfferMatches, type TrialPurchaseChoice } from "./trial-purchase";
+import { readPlanChange, readPaidContractChange, paidPlanChangeWindow, paidPlanDate, type PlanChange, type PlanChangeReview, type PaidContractChange } from "./subscription-upgrade";
 
 export type ContractSubsection = { heading: string; paragraphs?: string[]; items?: string[] };
 export type ContractSection = ContractSubsection & { id: string; subsections?: ContractSubsection[] };
 export type ContractPackage = { version: string; documents: { slug: string; title: string; sections: ContractSection[] }[] };
 export type ContractFeature = { code: string; display_name: string; enabled: boolean; limit_value?: number | null; text_value?: string | null };
-export type ContractOffer = { features?: ContractFeature[]; taxBehavior?: string; implementationAmountMinor?: number; [key: string]: unknown; subscriptionId: string; priceId: string; planCode: string; planName: string; amountMinor: number; currency: "COP"; billingInterval: "monthly" | "annual"; automaticRenewal: false; periodRule: "trial_remainder_then_paid_or_payment_date" };
+export type ContractOffer = { features?: ContractFeature[]; taxBehavior?: string; implementationAmountMinor?: number; change?: PaidContractChange; [key: string]: unknown; subscriptionId: string; priceId: string; planCode: string; planName: string; amountMinor: number; currency: "COP"; billingInterval: "monthly" | "annual"; automaticRenewal: false; periodRule: "trial_remainder_then_paid_or_payment_date" | "paid_plan_change" };
 export type OperationalAccess = { schemaVersion: 1; required: boolean; accepted: boolean; packageVersion: string | null; contractId: string | null };
 export type CustomerContract = { required: boolean; accepted: boolean; contractId: string | null; package: ContractPackage | null; packageSha256: string | null; offer: ContractOffer | null; offerSha256: string | null; verifiedEmail: string | null; identityMethod: "declared_and_verified_email"; canAccept: boolean; operationalAccess: OperationalAccess | null };
 export type ContractContext = { accessToken: string; tenantId: string; subscriptionId: string; session: object; canContract: boolean };
@@ -64,15 +65,22 @@ export function readContractPackage(value: unknown): ContractPackage {
   return { version: row.version, documents };
 }
 
-export function readContractOffer(value: unknown, subscriptionId: string): ContractOffer {
+export function readContractOffer(value: unknown, subscriptionId: string, scope?: PlanChangeReview | "receipt"): ContractOffer {
   const offer = record(value);
   if (!uuid(offer.subscriptionId) || offer.subscriptionId.toLowerCase() !== subscriptionId.toLowerCase()
     || !uuid(offer.priceId) || !text(offer.planCode) || !text(offer.planName)
     || !Number.isSafeInteger(offer.amountMinor) || Number(offer.amountMinor) <= 0 || offer.currency !== "COP"
     || !["monthly", "annual"].includes(offer.billingInterval as string) || offer.automaticRenewal !== false
-    || offer.periodRule !== "trial_remainder_then_paid_or_payment_date"
+    || !["trial_remainder_then_paid_or_payment_date", "paid_plan_change"].includes(offer.periodRule as string)
     || (offer.taxBehavior !== undefined && !text(offer.taxBehavior))
     || (offer.implementationAmountMinor !== undefined && (!Number.isSafeInteger(offer.implementationAmountMinor) || Number(offer.implementationAmountMinor) < 0))) throw invalid();
+  let change: PaidContractChange | undefined;
+  if (offer.periodRule === "paid_plan_change") {
+    if (!scope) throw invalid();
+    change = readPaidContractChange(offer.change, scope === "receipt" ? undefined : scope);
+    if (scope !== "receipt" && (offer.planCode !== scope.change.toPlan.code || offer.planName !== scope.change.toPlan.name
+      || scope.fromPlanCode === offer.planCode)) throw invalid();
+  } else if (scope && scope !== "receipt" || offer.change !== undefined) throw invalid();
   let features: ContractFeature[] | undefined;
   if (offer.features !== undefined) {
     if (!Array.isArray(offer.features)) throw invalid();
@@ -84,10 +92,10 @@ export function readContractOffer(value: unknown, subscriptionId: string): Contr
       return { ...feature } as ContractFeature;
     });
   }
-  return { ...offer, ...(features ? { features } : {}) } as ContractOffer;
+  return { ...offer, ...(features ? { features } : {}), ...(change ? { change } : {}) } as ContractOffer;
 }
 
-export function readCustomerContract(value: unknown, subscriptionId: string): CustomerContract {
+export function readCustomerContract(value: unknown, subscriptionId: string, review?: PlanChangeReview): CustomerContract {
   const row = record(value);
   let needsEvidence = row.required === true || row.accepted === true;
   let operationalAccess: OperationalAccess | null = null;
@@ -110,7 +118,7 @@ export function readCustomerContract(value: unknown, subscriptionId: string): Cu
     || row.identityMethod !== "declared_and_verified_email") throw invalid();
   return { required: row.required, accepted: row.accepted, contractId: row.contractId as string | null,
     package: row.package === null ? null : readContractPackage(row.package), packageSha256: row.packageSha256 as string | null,
-    offer: row.offer === null ? null : readContractOffer(row.offer, subscriptionId), offerSha256: row.offerSha256 as string | null,
+    offer: row.offer === null ? null : readContractOffer(row.offer, subscriptionId, review), offerSha256: row.offerSha256 as string | null,
     verifiedEmail: row.verifiedEmail as string | null, identityMethod: "declared_and_verified_email",
     canAccept: typeof row.canAccept === "boolean" ? row.canAccept : operationalAccess === null,
     operationalAccess };
@@ -175,6 +183,18 @@ export function renderContractOffer(container: HTMLElement, offer: ContractOffer
     ["Renovación automática", "No. No se autorizan débitos automáticos."],
     ["Período", "Si pagas durante la prueba, se conserva el tiempo restante y después comienza el período pagado. Si la prueba terminó, el período pagado comienza en la fecha del pago."],
   ];
+  if (offer.periodRule === "paid_plan_change" && offer.change) {
+    const change = offer.change;
+    rows.splice(1, 1, ["Próxima tarifa del plan", amount(offer.amountMinor) + " / " + (offer.billingInterval === "annual" ? "año" : "mes")]);
+    rows.splice(3, 1, ["Cambio desde", change.fromPlanName + " (" + change.fromPlanCode + ")"],
+      [change.changeType === "upgrade" ? "Cargo proporcional ahora" : "Cargo ahora", amount(change.quotedAmountMinor)],
+      ["Aplicación del cambio", paidPlanDate(change.effectiveAt)],
+      ["Período actual", paidPlanDate(change.currentPeriodStart) + " — " + paidPlanDate(change.currentPeriodEnd)],
+      ["Oferta válida hasta", paidPlanDate(change.quoteExpiresAt)],
+      ["Confirmación", change.changeType === "upgrade"
+        ? "Aceptar este contrato permite continuar al checkout del cargo proporcional indicado. El pago se confirma por separado."
+        : "Aceptar este contrato programa el cambio para el final del período actual. No se cobra ahora; la próxima tarifa es la indicada arriba."]);
+  }
   if (offer.taxBehavior !== undefined) rows.push(["Impuestos", ({ inclusive: "Incluidos en el valor", exclusive: "No incluidos en el valor", unspecified: "Sin desglose tributario. El checkout no añade recargos por impuestos al valor del plan mostrado." } as Record<string, string>)[offer.taxBehavior] ?? offer.taxBehavior]);
   if (offer.implementationAmountMinor !== undefined) rows.push(["Implementación", amount(offer.implementationAmountMinor)]);
   for (const [label, value] of rows) {
@@ -206,7 +226,7 @@ export function readContractReceipt(value: unknown, context: Pick<ContractContex
     || !text(evidence.acceptedAt) || !Number.isFinite(Date.parse(evidence.acceptedAt))
     || !hash(evidence.packageSha256) || !hash(evidence.offerSha256)
     || evidence.identityMethod !== "declared_and_verified_email" || evidence.paymentConfirmed !== false || evidence.renewalAuthorized !== false) throw invalid();
-  return { package: readContractPackage(evidence.package), offer: readContractOffer(evidence.offer, context.subscriptionId),
+  return { package: readContractPackage(evidence.package), offer: readContractOffer(evidence.offer, context.subscriptionId, "receipt"),
     packageSha256: evidence.packageSha256, offerSha256: evidence.offerSha256, acceptedAt: evidence.acceptedAt, evidenceSha256: row.evidenceSha256 };
 }
 
@@ -215,6 +235,8 @@ export function bindCustomerContract(root: HTMLElement, options: {
   requestedContractId?: string;
   getPurchaseChoice?: () => TrialPurchaseChoice | null | undefined;
   onStateChange?: () => void;
+  canReviewPlanChange?: () => boolean;
+  onPlanChangeAccepted?: (change: PlanChange) => Promise<void>;
   onUnauthorized: () => void; onContinue: () => Promise<void>; onOperate?: () => Promise<void>;
 }) {
   const section = root.querySelector<HTMLElement>("[data-customer-contract]")!;
@@ -229,7 +251,8 @@ export function bindCustomerContract(root: HTMLElement, options: {
   let generation = 0, state: CustomerContract | null = null, owner: ContractContext | null = null;
   let pending: Promise<CustomerContract | null> | null = null, busy = false;
   let requestedContractId = uuid(options.requestedContractId) ? options.requestedContractId.toLowerCase() : null;
-  let intent: "payment" | "pos" | null = null;
+  let intent: "payment" | "pos" | "change" | null = null;
+  let changeReview: PlanChangeReview | null = null;
   let attempt: { body: string; key: string } | null = null;
   const current = (context: ContractContext, version = generation) => {
     const now = options.getContext();
@@ -257,6 +280,7 @@ export function bindCustomerContract(root: HTMLElement, options: {
   };
   const reset = () => {
     generation++; state = null; owner = null; pending = null; busy = false; intent = null; attempt = null;
+    changeReview = null;
     dialog.close(); form.reset(); kindChanged(); clearEvidence();
     get("[data-contract-documents]").replaceChildren(); get("[data-contract-offer]").replaceChildren();
     get("[data-contract-email]").textContent = ""; get("[data-contract-version]").textContent = "";
@@ -265,7 +289,11 @@ export function bindCustomerContract(root: HTMLElement, options: {
     form.hidden = true;
   };
   const request = async (context: ContractContext, version: number, suffix = "", init: RequestInit = {}) => {
-    const response = await fetch(`${options.apiUrl}/v1/me/customer-contract${suffix}`, { ...init,
+    // Receipts remain historical and use their existing exact-contract endpoint.
+    const endpoint = changeReview && !suffix
+      ? `/v1/me/subscription/changes/${encodeURIComponent(changeReview.change.subscriptionChangeId)}/contract`
+      : "/v1/me/customer-contract";
+    const response = await fetch(`${options.apiUrl}${endpoint}${suffix}`, { ...init,
       headers: { authorization: `Bearer ${context.accessToken}`, accept: "application/json", ...init.headers },
       credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
     if (!current(context, version)) return null;
@@ -280,6 +308,9 @@ export function bindCustomerContract(root: HTMLElement, options: {
     const body: unknown = await response.json();
     return current(context, version) ? body : null;
   };
+  const changeReviewValid = () => Boolean(changeReview && options.canReviewPlanChange?.()
+    && paidPlanChangeWindow(changeReview.currentPeriodStart, changeReview.currentPeriodEnd) === "current"
+    && Date.parse(changeReview.change.quote.expiresAt ?? "") > Date.now());
   const render = () => {
     if (!state) return;
     const representative = Boolean(state.canAccept && owner?.canContract);
@@ -293,12 +324,19 @@ export function bindCustomerContract(root: HTMLElement, options: {
     receipt.hidden = !representative || !(state.accepted && state.contractId || state.operationalAccess?.accepted && state.operationalAccess.contractId);
     const needsAcceptance = intent === "pos" ? state.operationalAccess?.required && !state.operationalAccess.accepted : state.required && !state.accepted;
     form.hidden = !needsAcceptance || !state.canAccept || !owner?.canContract;
-    accept.disabled = form.hidden || busy;
-    accept.textContent = intent === "pos" ? "Aceptar acuerdo y abrir POS" : "Aceptar contrato y continuar al pago";
-    get("#customer-contract-intro").textContent = intent === "pos"
+    accept.disabled = form.hidden || busy || Boolean(changeReview && !changeReviewValid());
+    accept.textContent = changeReview ? changeReview.change.changeType === "downgrade"
+      ? "Aceptar contrato y programar cambio" : "Aceptar contrato y continuar al cargo proporcional"
+      : intent === "pos" ? "Aceptar acuerdo y abrir POS" : "Aceptar contrato y continuar al pago";
+    get("#customer-contract-intro").textContent = changeReview
+      ? "Revisa el cambio concreto, su importe y fechas, y los tres documentos. Consultar esta oferta no modifica tu plan. Sólo tu aceptación permite preparar el pago o programar el cambio indicado."
+      : intent === "pos"
       ? "Revisa el acuerdo de servicio y el encargo de datos antes de operar. Aceptarlo es gratuito y no exige tarjeta. No inicia un pago ni activa renovación automática."
       : "Para contratar, revisa la oferta y los tres documentos completos. La aceptación y el pago son pasos distintos; puedes comprar durante la prueba y conservar el tiempo gratis restante.";
-    status.textContent = state.operationalAccess?.required && !state.operationalAccess.accepted
+    status.textContent = changeReview ? state.accepted
+      ? "El servidor acredita la aceptación de este cambio. Actualiza Mi cuenta para consultar su pago o programación."
+      : "Oferta de cambio sin compromiso. Revisa el cargo proporcional o la programación sin cobro antes de aceptar."
+      : state.operationalAccess?.required && !state.operationalAccess.accepted
       ? state.canAccept && owner?.canContract
         ? "Acuerdo y encargo de datos pendientes antes de abrir el POS. Su aceptación es gratuita y no obliga a comprar."
         : "El representante habilitado de esta empresa debe aceptar el acuerdo y el encargo de datos desde Mi cuenta antes de que sus usuarios abran el POS."
@@ -319,7 +357,7 @@ export function bindCustomerContract(root: HTMLElement, options: {
       try {
         const body = await request(context, version);
         if (body === null || !current(context, version)) return null;
-        const next = readCustomerContract(body, context.subscriptionId);
+        const next = readCustomerContract(body, context.subscriptionId, changeReview ?? undefined);
         const expectedVersion = section.dataset.productionContractVersion;
         if (expectedVersion && (next.package && (next.package.version !== expectedVersion
           || next.packageSha256 !== section.dataset.productionContractSha256)
@@ -342,7 +380,9 @@ export function bindCustomerContract(root: HTMLElement, options: {
     return task;
   };
   const refresh = async () => {
+    const review = changeReview && owner && current(owner) ? changeReview : null;
     reset(); const context = options.getContext(), version = generation;
+    changeReview = review;
     const loaded = await load();
     if (loaded && context && current(context, version) && requestedContractId
       && await openReceipt(requestedContractId) && current(context, version)) requestedContractId = null;
@@ -352,11 +392,12 @@ export function bindCustomerContract(root: HTMLElement, options: {
     const choice = options.getPurchaseChoice?.();
     return choice === undefined || choice !== null && trialPurchaseOfferMatches(state?.offer, choice);
   };
-  const canContinue = () => Boolean(owner && current(owner) && options.getContext()?.canContract && state && matchesPurchase() && (!state.required || state.accepted));
-  const canOperate = () => Boolean(owner && current(owner) && state?.operationalAccess
+  const canContinue = () => Boolean(!changeReview && owner && current(owner) && options.getContext()?.canContract && state && matchesPurchase() && (!state.required || state.accepted));
+  const canOperate = () => Boolean(!changeReview && owner && current(owner) && state?.operationalAccess
     && (!state.operationalAccess.required || state.operationalAccess.accepted));
   const beforeOperation = async () => {
     if (!options.getContext() || busy || dialog.open) return false;
+    if (changeReview) reset();
     const context = options.getContext()!, version = generation;
     intent = "pos";
     const contract = await load();
@@ -373,6 +414,7 @@ export function bindCustomerContract(root: HTMLElement, options: {
   };
   const beforeCheckout = async () => {
     if (!options.getContext()?.canContract || busy || dialog.open) return false;
+    if (changeReview) reset();
     const context = options.getContext()!, version = generation;
     intent = "payment";
     const contract = await load();
@@ -391,8 +433,33 @@ export function bindCustomerContract(root: HTMLElement, options: {
     intent = null;
     return canContinue();
   };
+  const beforePlanChange = async (review: PlanChangeReview) => {
+    if (!options.getContext()?.canContract || busy || pending || dialog.open || !options.canReviewPlanChange?.()) return false;
+    const change = readPlanChange(review.change);
+    if (change.toPlan.code === review.fromPlanCode || change.nextAction !== "review_contract" || change.status !== "quoted"
+      || Date.parse(change.quote.expiresAt ?? "") <= Date.now()
+      || paidPlanChangeWindow(review.currentPeriodStart, review.currentPeriodEnd) !== "current") {
+      status.textContent = "La oferta venció o el período aún no permite este cambio. Actualiza Mi cuenta y solicita una oferta vigente.";
+      return false;
+    }
+    reset(); changeReview = { ...review, change }; intent = "change";
+    const context = options.getContext()!, version = generation;
+    const contract = await load();
+    if (!contract || !current(context, version) || !changeReviewValid()) return false;
+    if (!contract.required || contract.accepted || !contract.canAccept || !contract.offer) {
+      status.textContent = "Actualiza Mi cuenta para verificar el estado de este cambio. La consulta no confirma ni programa una compra.";
+      intent = null; return false;
+    }
+    form.reset(); kindChanged(); render(); dialog.showModal();
+    return true;
+  };
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    if (intent === "change" && !changeReviewValid()) {
+      accept.disabled = true;
+      dialogStatus.textContent = "La oferta venció o el período cambió. Actualiza Mi cuenta y revisa una oferta vigente antes de aceptar.";
+      return;
+    }
     const needsAcceptance = intent === "pos" ? state?.operationalAccess?.required && !state.operationalAccess.accepted : state?.required && !state.accepted;
     if (busy || pending || !state || !owner || !current(owner) || !options.getContext()?.canContract || !state.canAccept
       || !intent || !needsAcceptance || form.hidden || !dialog.open || !form.reportValidity()
@@ -411,6 +478,18 @@ export function bindCustomerContract(root: HTMLElement, options: {
       const accepted = record(result);
       if (!uuid(accepted.contractId) || !hash(accepted.evidenceSha256) || !text(accepted.acceptedAt)
         || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(accepted.acceptedAt) || !Number.isFinite(Date.parse(accepted.acceptedAt))) throw invalid();
+      let acceptedChange: PlanChange | null = null;
+      if (submissionIntent === "change") {
+        if (!changeReview) throw invalid();
+        acceptedChange = readPlanChange(accepted.change);
+        const original = changeReview.change;
+        if (acceptedChange.subscriptionChangeId.toLowerCase() !== original.subscriptionChangeId.toLowerCase()
+          || acceptedChange.changeType !== original.changeType || acceptedChange.toPlan.code !== original.toPlan.code || acceptedChange.toPlan.name !== original.toPlan.name
+          || acceptedChange.quote.amountMinor !== original.quote.amountMinor || acceptedChange.quote.currency !== original.quote.currency
+          || (acceptedChange.quote.expiresAt !== null && Date.parse(acceptedChange.quote.expiresAt) !== Date.parse(original.quote.expiresAt ?? ""))
+          || Date.parse(acceptedChange.effectiveAt) !== Date.parse(original.effectiveAt)
+          || !["checkout", "wait_for_period_end"].includes(acceptedChange.nextAction)) throw invalid();
+      }
       state = { ...state!, accepted: true, contractId: accepted.contractId };
       if (submissionIntent === "pos") {
         const updated = await load();
@@ -420,11 +499,14 @@ export function bindCustomerContract(root: HTMLElement, options: {
       const continuation = intent === submissionIntent && dialog.open ? submissionIntent : null;
       form.reset(); kindChanged(); render(); intent = null;
       get("[data-contract-acceptance]").textContent = `Contrato ${accepted.contractId}. Aceptado: ${accepted.acceptedAt}. SHA-256 de evidencia: ${accepted.evidenceSha256}.`;
-      status.textContent = "Contrato aceptado. El pago se confirma por separado en el checkout.";
+      status.textContent = acceptedChange?.nextAction === "wait_for_period_end"
+        ? "Contrato aceptado. El servidor confirmó la programación del cambio sin cobro ahora."
+        : "Contrato aceptado. El pago se confirma por separado en el checkout.";
       dialog.close();
       // Only this explicit submit can resume payment. Loading/retrying/receipts never do.
       if (continuation === "payment" && canContinue()) await options.onContinue();
       if (continuation === "pos" && canOperate()) await options.onOperate?.();
+      if (continuation === "change" && acceptedChange && changeReviewValid()) await options.onPlanChangeAccepted?.(acceptedChange);
     } catch (error) {
       if (current(context, version)) {
         dialogStatus.textContent = contractMessage(error, "No pudimos confirmar si se registró la aceptación. Revisa tu conexión y actualiza el acuerdo desde Mi cuenta antes de continuar.");
@@ -479,6 +561,6 @@ export function bindCustomerContract(root: HTMLElement, options: {
   });
   reset();
   initialized = true;
-  return { reset, refresh, beforeCheckout, canContinue, beforeOperation, canOperate,
+  return { reset, refresh, beforeCheckout, canContinue, beforeOperation, canOperate, beforePlanChange,
     isEngaged: () => busy || dialog.open };
 }

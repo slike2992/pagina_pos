@@ -26,7 +26,7 @@ const receiptFixture = (extra = {}) => ({ evidence: { schemaVersion: 1, contract
 const checkout = () => ({ orderId: id(4), checkoutSessionId: id(5), provider: 'wompi', amountInCents: 1230017, currency: 'COP', expirationTime: '2099-01-01T00:00:00.000Z', checkoutUrl: `https://checkout.wompi.co/p/?reference=QA&redirect-url=${encodeURIComponent(`https://web.example.invalid/pago/resultado?checkoutSessionId=${id(5)}`)}` });
 
 function browser(options = {}) {
-  const elements = new Map(), calls = [], navigations = [], fields = new Map();
+  const elements = new Map(), calls = [], navigations = [], fields = new Map(), acceptedChanges = [];
   let keys = 0, loginCount = 0, printed = 0, continued = 0, unauthorized = 0, context;
   const get = selector => { if (!elements.has(selector)) elements.set(selector, element()); return elements.get(selector); };
   const document = { querySelector: get, createElement: () => element() };
@@ -70,6 +70,9 @@ function browser(options = {}) {
       if (route === '/v1/auth/pos-sso') return reply({ redirectUrl: 'https://pos.example.invalid/auth/sso?ticket=qa' });
       if (route === '/v1/me/subscription/trial-purchase') return options.trialPurchase ? options.trialPurchase(call, subscription) : reply(trialPurchaseFixture(subscription));
       if (route === '/v1/me/subscription/trial-checkout') return options.checkout ? options.checkout(call) : reply(checkout());
+      if (route === '/v1/me/subscription/change') return options.planChange ? options.planChange(call) : assert.fail('Unexpected paid quote');
+      if (/^\/v1\/me\/subscription\/changes\/[^/]+\/contract$/.test(route)) return options.changeContract ? options.changeContract(call) : assert.fail('Unexpected change contract');
+      if (route === '/v1/me/billing/checkout-sessions') return options.changeCheckout ? options.changeCheckout(call) : assert.fail('Unexpected paid checkout');
       if (route.endsWith('/receipt')) return options.receipt ? options.receipt(call) : reply(receiptFixture());
       if (route === '/v1/me/customer-contract') return call.method === 'POST' ? options.post ? options.post(call) : reply(acceptance()) : options.contract ? options.contract(call, loginCount) : reply(fixture());
       throw new Error(`Unexpected request ${route}`);
@@ -95,9 +98,11 @@ function browser(options = {}) {
   else {
     context = { accessToken: 'token-1', tenantId: 'tenant-1', subscriptionId: id(1), session: {}, canContract: true };
     controller = helper.bindCustomerContract(root, { apiUrl: root.dataset.apiUrl, getContext: () => context,
-      onContinue: async () => { continued++; }, onUnauthorized: () => { unauthorized++; context = null; } });
+      onContinue: async () => { continued++; }, onUnauthorized: () => { unauthorized++; context = null; },
+      canReviewPlanChange: () => options.canReviewPlanChange?.() ?? true,
+      onPlanChangeAccepted: async change => { acceptedChanges.push(plain(change)); } });
   }
-  return { helper, controller, get, fields, calls, navigations, subscription,
+  return { helper, controller, get, fields, calls, navigations, subscription, acceptedChanges,
     get continued() { return continued; }, get unauthorized() { return unauthorized; }, get printed() { return printed; },
     setContext(value) { context = value; },
     data() { return new sandbox.FormData(form); },
@@ -110,6 +115,158 @@ function browser(options = {}) {
 const contractCalls = (h, method) => h.calls.filter(call => new URL(call.url).pathname === '/v1/me/customer-contract' && (!method || call.method === method));
 const paymentCalls = h => h.calls.filter(call => new URL(call.url).pathname.endsWith('/trial-checkout'));
 const treeText = node => [node.textContent, ...node.children.map(treeText)].join('\n');
+
+const paidNow = Date.parse('2030-01-01T12:00:00.000Z');
+const paidReview = (type = 'upgrade') => ({
+  change: { subscriptionChangeId: id(10), changeType: type, status: 'quoted',
+    toPlan: { code: type === 'upgrade' ? 'professional' : 'basic', name: type === 'upgrade' ? 'Profesional' : 'Básico' },
+    quote: { amountMinor: type === 'upgrade' ? 1230017 : 0, currency: 'COP', expiresAt: '2030-01-01T12:30:00.000Z' },
+    effectiveAt: type === 'upgrade' ? '2030-01-01T12:00:00.000Z' : '2030-01-15T00:00:00.000Z', nextAction: 'review_contract' },
+  fromPlanCode: type === 'upgrade' ? 'basic' : 'professional',
+  currentPeriodStart: '2029-12-15T00:00:00.000Z', currentPeriodEnd: '2030-01-15T00:00:00.000Z'
+});
+const paidRequirement = (review = paidReview(), interval = 'monthly') => fixture({ offer: { ...fixture().offer,
+  planCode: review.change.toPlan.code, planName: review.change.toPlan.name,
+  amountMinor: review.change.changeType === 'upgrade' ? 7990000 : 4990000, billingInterval: interval,
+  periodRule: 'paid_plan_change', change: { changeId: review.change.subscriptionChangeId, changeType: review.change.changeType,
+    fromPlanCode: review.fromPlanCode, fromPlanName: review.fromPlanCode === 'basic' ? 'Básico' : 'Profesional',
+    quotedAmountMinor: review.change.quote.amountMinor, effectiveAt: review.change.effectiveAt, quoteExpiresAt: review.change.quote.expiresAt,
+    currentPeriodStart: review.currentPeriodStart, currentPeriodEnd: review.currentPeriodEnd } } });
+const paidAcceptedChange = (review = paidReview()) => ({ ...review.change,
+  status: review.change.changeType === 'upgrade' ? 'pending_payment' : 'scheduled',
+  nextAction: review.change.changeType === 'upgrade' ? 'checkout' : 'wait_for_period_end' });
+const paidContractCalls = (h, method) => h.calls.filter(c => /\/changes\/[^/]+\/contract$/.test(new URL(c.url).pathname) && (!method || c.method === method));
+
+for (const type of ['upgrade', 'downgrade']) for (const interval of ['monthly', 'annual'])
+test(`paid ${type}/${interval} uses the existing full contract form, exact change binding and only explicit acceptance`, async () => {
+  const review = paidReview(type), requirement = paidRequirement(review, interval);
+  const h = browser({ now: paidNow, changeContract: c => reply(c.method === 'POST'
+    ? { ...acceptance(), change: paidAcceptedChange(review) } : requirement) });
+  assert.equal(await h.controller.beforePlanChange(review), true);
+  assert.equal(h.get('[data-contract-dialog]').open, true);
+  assert.equal(h.get('[data-contract-documents]').children.length, 3);
+  for (const declaration of h.helper.contractDeclarations) assert.equal(h.fields.get(declaration).checked, false);
+  assert.equal(paidContractCalls(h, 'POST').length, 0); assert.equal(h.acceptedChanges.length, 0);
+  const offered = treeText(h.get('[data-contract-offer]'));
+  assert.match(offered, /Próxima tarifa del plan/); assert.match(offered, /hora Colombia/);
+  if (type === 'upgrade') assert.match(offered, /Cargo proporcional ahora[\s\S]*12\.300,17 COP/);
+  else assert.match(offered, /Cargo ahora[\s\S]*0,00 COP/);
+  h.fill(); await h.submit();
+  assert.equal(paidContractCalls(h, 'POST').length, 1); assert.equal(h.acceptedChanges.length, 1);
+  assert.equal(h.acceptedChanges[0].subscriptionChangeId, review.change.subscriptionChangeId);
+  assert.equal(h.acceptedChanges[0].nextAction, type === 'upgrade' ? 'checkout' : 'wait_for_period_end');
+  assert.equal(h.continued, 0, 'Paid changes never use the trial-payment continuation.');
+  assert.equal(paymentCalls(h).length, 0);
+  const posted = paidContractCalls(h, 'POST')[0];
+  assert.deepEqual(Object.keys(JSON.parse(posted.body)).sort(), ['declarations', 'offerSha256', 'packageSha256', 'party']);
+  assert.equal(posted.headers.authorization, 'Bearer token-1'); assert.ok(posted.headers['idempotency-key']);
+  assert.equal(posted.credentials, 'omit'); assert.equal(posted.cache, 'no-store');
+});
+
+for (const mutate of [r => r.offer.change.changeId = id(99), r => r.offer.change.fromPlanCode = 'enterprise',
+  r => r.offer.change.quotedAmountMinor++, r => r.offer.change.quoteExpiresAt = '2030-01-01T13:00:00Z',
+  r => r.offer.change.currentPeriodStart = '2029-12-14T00:00:00Z', r => r.offer.change.currentPeriodEnd = '2030-01-16T00:00:00Z',
+  r => r.offer.change.effectiveAt = '2030-01-01T12:01:00Z', r => r.offer.planCode = 'enterprise',
+  r => r.offer.subscriptionId = id(99), r => r.offer.periodRule = 'trial_remainder_then_paid_or_payment_date'])
+test(`another or altered paid change offer never enables acceptance: ${mutate}`, async () => {
+  const review = paidReview(), bad = paidRequirement(review); mutate(bad);
+  const h = browser({ now: paidNow, changeContract: () => reply(bad) });
+  assert.equal(await h.controller.beforePlanChange(review), false);
+  assert.equal(h.get('[data-contract-accept]').disabled, true); h.fill(); await h.submit();
+  assert.equal(paidContractCalls(h, 'POST').length, 0); assert.equal(h.acceptedChanges.length, 0);
+});
+
+test('a paid contract can appear in its historical receipt but cannot be reused as a trial offer', () => {
+  const h = browser(), review = paidReview(), requirement = paidRequirement(review);
+  assert.throws(() => h.helper.readCustomerContract(requirement, id(1)));
+  const saved = receiptFixture({ offer: requirement.offer });
+  assert.equal(h.helper.readContractReceipt(saved, { tenantId: 'tenant-1', subscriptionId: id(1) }, id(3)).offer.periodRule, 'paid_plan_change');
+});
+
+test('expiry, future period or changed permission blocks even programmatic acceptance and never repeats a POST', async () => {
+  const review = paidReview();
+  let permitted = true;
+  const options = { now: paidNow, canReviewPlanChange: () => permitted, changeContract: () => reply(paidRequirement(review)) };
+  const h = browser(options); await h.controller.beforePlanChange(review); h.fill();
+  permitted = false; await h.submit(); assert.equal(paidContractCalls(h, 'POST').length, 0);
+  permitted = true; options.now = Date.parse(review.change.quote.expiresAt); await h.submit();
+  assert.equal(paidContractCalls(h, 'POST').length, 0); assert.equal(h.get('[data-contract-accept]').disabled, true);
+  const future = { ...review, currentPeriodStart: '2030-01-02T00:00:00Z' };
+  const second = browser({ now: paidNow }); assert.equal(await second.controller.beforePlanChange(future), false);
+  assert.equal(paidContractCalls(second).length, 0);
+});
+
+for (const phase of ['GET', 'POST']) test(`late paid contract ${phase} after session replacement cannot restore or continue a change`, async () => {
+  const hold = Promise.withResolvers(), review = paidReview();
+  const h = browser({ now: paidNow, changeContract: c => c.method === phase ? hold.promise : reply(paidRequirement(review)) });
+  let waiting;
+  if (phase === 'GET') waiting = h.controller.beforePlanChange(review);
+  else { await h.controller.beforePlanChange(review); h.fill(); waiting = h.submit(); }
+  await flush(); h.controller.reset(); h.setContext({ accessToken: 'token-2', tenantId: 'tenant-2', subscriptionId: id(9), session: {}, canContract: true });
+  hold.resolve(reply(phase === 'GET' ? paidRequirement(review) : { ...acceptance(), change: paidAcceptedChange(review) }));
+  await waiting;
+  assert.equal(h.acceptedChanges.length, 0); assert.equal(h.get('[data-contract-dialog]').open, false);
+  assert.equal(h.get('[data-contract-documents]').children.length, 0);
+});
+
+test('closing a pending paid acceptance cannot trigger a checkout continuation', async () => {
+  const hold = Promise.withResolvers(), review = paidReview();
+  const h = browser({ now: paidNow, changeContract: c => c.method === 'POST' ? hold.promise : reply(paidRequirement(review)) });
+  await h.controller.beforePlanChange(review); h.fill(); const waiting = h.submit(); await flush();
+  await h.get('[data-contract-close]').dispatch('click');
+  hold.resolve(reply({ ...acceptance(), change: paidAcceptedChange(review) })); await waiting;
+  assert.equal(h.acceptedChanges.length, 0); assert.equal(h.fields.get('name').value, '');
+});
+
+test('a paid acceptance response for another change cannot trigger payment or scheduling', async () => {
+  const review = paidReview();
+  const h = browser({ now: paidNow, changeContract: c => reply(c.method === 'POST'
+    ? { ...acceptance(), change: { ...paidAcceptedChange(review), subscriptionChangeId: id(99) } } : paidRequirement(review)) });
+  await h.controller.beforePlanChange(review); h.fill(); await h.submit();
+  assert.equal(h.acceptedChanges.length, 0); assert.equal(h.continued, 0);
+});
+
+for (const type of ['upgrade', 'downgrade', 'upgrade-retry', 'upgrade-refresh']) test(`actual account paid flow ${type} commits only after the existing form acceptance`, async () => {
+  const review = paidReview(type === 'downgrade' ? 'downgrade' : 'upgrade'); let attempts = 0;
+  const catalogue = () => ({ country: 'CO', currency: 'COP', plans: ['basic', 'professional', 'enterprise', 'basic-fe', 'professional-fe', 'enterprise-fe'].map(code => ({
+    code, name: code === 'basic' ? 'Básico' : code === 'professional' ? 'Profesional' : code,
+    monthly: { amountMinor: code === 'basic' ? 4990000 : 7990000, currency: 'COP' },
+    annual: { amountMinor: code === 'basic' ? 49900000 : 79900000, currency: 'COP' },
+    implementation: { amountMinor: 0, currency: 'COP' }, electronicInvoicing: code.endsWith('-fe'), highlighted: false })) });
+  const h = browser({ account: true, now: paidNow,
+    subscription: { status: 'active', trial: null, plan: { code: review.fromPlanCode, name: review.fromPlanCode },
+      price: { amountMinor: 4990000, currency: 'COP', billingInterval: 'monthly' },
+      currentPeriodStart: review.currentPeriodStart, currentPeriodEnd: review.currentPeriodEnd },
+    catalog: () => reply(catalogue()), planChange: () => reply(review.change),
+    changeContract: c => reply(c.method === 'POST' ? { ...acceptance(), change: paidAcceptedChange(review) } : paidRequirement(review)),
+    changeCheckout: () => ++attempts === 1 && type === 'upgrade-retry' ? reply({}, 503) : reply(checkout()) });
+  await h.login(); h.get('#target-plan').value = review.change.toPlan.code; await h.get('#target-plan').dispatch('change');
+  await h.click('change-plan'); await h.get('#confirm-plan-change').dispatch('click'); await flush();
+  assert.equal(h.get('[data-contract-dialog]').open, true); assert.equal(paidContractCalls(h, 'POST').length, 0);
+  assert.equal(h.calls.filter(c => new URL(c.url).pathname.endsWith('/checkout-sessions')).length, 0);
+  h.fill();
+  if (type === 'upgrade-refresh') {
+    await h.click('refresh-recovery'); await h.submit();
+    assert.equal(h.get('[data-contract-dialog]').open, false); assert.equal(h.fields.get('name').value, '');
+    assert.equal(paidContractCalls(h, 'POST').length, 0); assert.equal(attempts, 0); return;
+  }
+  await h.submit();
+  assert.equal(paidContractCalls(h, 'POST').length, 1);
+  if (type === 'downgrade') {
+    assert.equal(attempts, 0); assert.equal(h.navigations.length, 0);
+    assert.match(h.get('.account-status').textContent, /programado.*hora Colombia.*No se cobra ahora/);
+  } else {
+    if (type === 'upgrade-retry') {
+      assert.equal(h.navigations.length, 0); await h.click('change-plan');
+      const checkouts = h.calls.filter(c => new URL(c.url).pathname.endsWith('/checkout-sessions'));
+      assert.equal(checkouts.length, 2); assert.equal(checkouts[0].headers['idempotency-key'], checkouts[1].headers['idempotency-key']);
+      assert.deepEqual(JSON.parse(checkouts[0].body), { subscriptionChangeId: review.change.subscriptionChangeId });
+      assert.equal(paidContractCalls(h, 'POST').length, 1);
+    }
+    assert.equal(h.navigations.length, 1); assert.equal(h.navigations[0], checkout().checkoutUrl);
+  }
+  assert.equal(h.subscription.plan.code, review.fromPlanCode, 'No client-side license change.');
+});
 
 test('production contract mismatch cannot display acceptance or continue to a payment',async()=>{
   const h=browser({production:true});

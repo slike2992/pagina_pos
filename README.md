@@ -1,5 +1,25 @@
 # Cripton — web comercial y portal de acceso
 
+Cambios de planes ya pagados, preparados sólo para staging (30/nov): Mi cuenta
+bloquea su revisión y confirmación hasta el inicio real del período pagado y
+muestra esa fecha con hora Colombia. POS y renovación conservan su política.
+Elegir el plan actual no abre una revisión. El bloqueo también se comprueba en
+los handlers, aunque se disparen eventos programáticamente.
+
+La API compatible/Control044 debe publicarse primero: POST
+`/v1/me/subscription/change` devuelve `quoted/review_contract` sin comprometer el
+cambio. GET/POST `/v1/me/subscription/changes/:changeId/contract` reutilizan el
+mismo formulario, tres documentos y cinco declaraciones. La oferta exacta del
+cambio distingue cargo proporcional ahora, cambio programado sin cobro, próxima
+tarifa mensual/anual, aplicación y vencimiento de la cotización. Sólo el POST de
+aceptación confirmado permite continuar al checkout o mostrar la programación.
+Los reintentos del checkout mantienen la misma solicitud; refresh, cierre y
+cambio de sesión no aceptan ni continúan por sí solos. Las constancias previas
+siguen consultándose por su contrato histórico. No desplegar este flujo contra
+una API anterior. Validar con Node24: `npm run check`, `npm run test:web` y
+`npm run build`; las pruebas usan transportes simulados y no acreditan pago,
+aceptación real ni publicación. El navegador y despliegue son del integrador.
+
 [Publicación productiva y ramas](docs/RELEASE_PUBLICATION_2026-11-29.md):
 `main` contiene la web publicada en https://cripton.com.co; integración web y
 `develop` conservan el desarrollo. Staging sigue separado. Git y CI no despliegan

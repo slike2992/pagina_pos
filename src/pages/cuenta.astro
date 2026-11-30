@@ -98,6 +98,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         </div>
         <button class="button secondary" data-action="change-plan" type="button" disabled>Revisar cambio</button>
         <div class="plan-catalog-feedback">
+          <p data-field="plan-change-availability" role="status" aria-live="polite" hidden></p>
           <p id="plan-catalog-status" class="status" role="status" aria-live="polite">Consultando planes publicados…</p>
           <button class="text-button" data-action="retry-plans" type="button" hidden>Reintentar consulta de planes</button>
         </div>
@@ -165,7 +166,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         <p data-field="plan-change-copy"></p>
         <div class="actions">
           <button class="button secondary" value="close">Volver</button>
-          <button class="button" id="confirm-plan-change" value="confirm">Confirmar cambio</button>
+          <button class="button" id="confirm-plan-change" value="confirm">Consultar oferta del cambio</button>
         </div>
       </form>
     </dialog>
@@ -180,7 +181,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     import { readSubscriptionTrial, readTrialCheckout, trialPaymentPresentation, type SubscriptionTrial } from "../lib/subscription-trial";
     import { bindTrialPurchase } from "../lib/trial-purchase";
     import { loadAccountPlans, selectAccountPlan, renderAccountPlans, type AccountPlanCatalog } from "../lib/account-plans";
-    import { readPendingPlanChange, readPlanChange, readUpgradeCheckout, UpgradeValidationError, type PlanChange } from "../lib/subscription-upgrade";
+    import { readPendingPlanChange, readPlanChange, readUpgradeCheckout, paidPlanChangeWindow, paidPlanDate, UpgradeValidationError, type PlanChange } from "../lib/subscription-upgrade";
     import { readRenewalIssue, readRecoveryOffer, readRecoveryCheckout, recoveryAmount, recoveryDate, recoveryPeriodText, rememberRecoveryCheckout, type RenewalIssue, type RecoveryOffer, type RecoveryCheckout } from "../lib/subscription-recovery";
 
     type Tenant = { tenantId: string; tenantKey: string; name: string; status: string; role: string };
@@ -292,6 +293,26 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         await continuation?.();
       },
       onOperate: () => openPos(null, posSetupIntent, true),
+      canReviewPlanChange: () => canReviewPaidPlanChange(),
+      onPlanChangeAccepted: async change => {
+        if (!canReviewPaidPlanChange() || pendingChange?.subscriptionChangeId !== change.subscriptionChangeId) return;
+        pendingChange = change;
+        if (change.nextAction === "wait_for_period_end") {
+          accountStatus.textContent = `Cambio a ${change.toPlan.name} programado para el ${paidPlanDate(change.effectiveAt)}. No se cobra ahora. Tus datos se conservarán.`;
+          accountStatus.dataset.state = "success";
+          renderAccountActions(); return;
+        }
+        const token = accessToken, login = accountLogin, subscription = currentSubscription;
+        const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription;
+        planBusy = true; let navigating = false; renderAccountActions();
+        try { navigating = await continueToUpgradeCheckout(change, isCurrent); }
+        catch (error) {
+          if (isCurrent()) {
+            accountStatus.textContent = messageFrom(error, "La aceptación se registró, pero no pudimos abrir el pago. Reanuda el pago de este mismo cambio desde Mi cuenta.");
+            accountStatus.dataset.state = "error";
+          }
+        } finally { if (isCurrent()) { planBusy = navigating; renderAccountActions(); } }
+      },
       getPurchaseChoice: () => hasOpenTrial() ? trialPurchase.getChoice() : undefined,
       onStateChange: () => renderAccountActions(),
     });
@@ -354,6 +375,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       && ["active", "restricted"].includes(accountLogin.tenant.status));
     const renewalScheduled = () => Boolean(currentSubscription?.cancelAtPeriodEnd || currentSubscription?.status === "cancel_at_period_end");
     const hasOpenTrial = () => Boolean(currentSubscription?.trial && currentSubscription.trial.status !== "converted");
+    const canReviewPaidPlanChange = () => Boolean(accessToken && accountLogin && currentSubscription && !hasOpenTrial()
+      && ["owner", "admin", "billing"].includes(accountLogin.tenant.role) && !renewalScheduled()
+      && currentSubscription.status === "active"
+      && paidPlanChangeWindow(currentSubscription.currentPeriodStart, currentSubscription.currentPeriodEnd) === "current");
     const canQueryRecovery = () => Boolean(accessToken && accountLogin && currentSubscription && !hasOpenTrial()
       && ["owner", "admin", "billing"].includes(accountLogin.tenant.role) && !renewalScheduled()
       && ["active", "past_due", "grace", "restricted", "suspended"].includes(currentSubscription.status)
@@ -410,15 +435,26 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       reactivateButton.disabled = subscriptionRefreshing || renewalBusy || reactivateButton.hidden;
       recoveryRefresh.disabled = recoveryBusy || renewalBusy || posBusy || paymentSourceBusy || planBusy || trialPurchaseBusy;
       const planAllowed = Boolean(accountLogin && currentSubscription && !planSection.hidden
-        && ["owner", "admin", "billing"].includes(accountLogin.tenant.role));
+        && ["owner", "admin", "billing"].includes(accountLogin.tenant.role) && canReviewPaidPlanChange());
+      const paidWindow = currentSubscription && !hasOpenTrial()
+        ? paidPlanChangeWindow(currentSubscription.currentPeriodStart, currentSubscription.currentPeriodEnd) : null;
+      const planAvailability = field("plan-change-availability");
+      planAvailability.hidden = planSection.hidden || paidWindow === "current" || paidWindow === null;
+      planAvailability.textContent = paidWindow === "not_started" && currentSubscription?.currentPeriodStart
+        ? `Tu período pagado comienza el ${paidPlanDate(currentSubscription.currentPeriodStart)}. Los cambios de plan estarán disponibles desde esa fecha; actualiza la suscripción entonces. El acceso al POS y la renovación conservan sus controles actuales.`
+        : paidWindow === "expired" ? "El período pagado terminó. Actualiza la suscripción y revisa los períodos pendientes antes de cambiar de plan."
+          : "No pudimos verificar las fechas del período pagado. Actualiza la suscripción antes de cambiar de plan.";
       const pendingAction = pendingChange?.nextAction;
-      const resuming = pendingAction === "checkout" || pendingAction === "requote";
-      planSelect.disabled = subscriptionRefreshing || planBusy || catalogBusy || !planCatalog || !planAllowed || Boolean(pendingChange || pendingProblem);
-      changePlanButton.disabled = subscriptionRefreshing || planBusy || !planAllowed || Boolean(pendingProblem)
+      const resuming = pendingAction === "checkout" || pendingAction === "requote" || pendingAction === "review_contract";
+      const samePlan = !pendingChange && planSelect.value === currentSubscription?.plan.code;
+      const contractEngaged = customerContract.isEngaged?.() ?? false;
+      planSelect.disabled = subscriptionRefreshing || planBusy || contractEngaged || catalogBusy || !planCatalog || !planAllowed || Boolean(pendingChange || pendingProblem);
+      changePlanButton.disabled = subscriptionRefreshing || planBusy || contractEngaged || !planAllowed || Boolean(pendingProblem) || samePlan
         || (pendingChange ? !resuming : catalogBusy || !planCatalog);
       changePlanButton.textContent = pendingAction === "checkout" ? "Reanudar pago del cambio"
-        : pendingAction === "requote" ? "Revisar cotización vigente" : "Revisar cambio";
-      confirmPlanChange.disabled = subscriptionRefreshing || planBusy || !planAllowed || Boolean(pendingProblem)
+        : pendingAction === "requote" ? "Revisar cotización vigente"
+          : pendingAction === "review_contract" ? "Revisar contrato del cambio" : "Revisar cambio";
+      confirmPlanChange.disabled = subscriptionRefreshing || planBusy || contractEngaged || !planAllowed || Boolean(pendingProblem) || samePlan
         || (pendingChange ? pendingAction !== "requote" : catalogBusy || !planCatalog);
       pendingPlanSection.hidden = !accountLogin || !["owner", "admin", "billing"].includes(accountLogin.tenant.role) || !Boolean(pendingChange || pendingProblem);
       const pendingMessages: Record<string, string> = {
@@ -428,6 +464,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         requote: "La cotización venció. Solicita explícitamente una cotización vigente antes de pagar; el servidor verificará el historial y calculará el importe.",
         wait_for_period_end: "El cambio está programado para finalizar el período actual.",
         review: "El cambio requiere revisión. Actualiza el estado o contacta a soporte antes de pagar.",
+        review_contract: "La oferta aún no compromete el cambio. Revisa y acepta su contrato antes de pagar o programar su aplicación.",
       };
       field("pending-plan-summary").textContent = pendingProblem || (pendingChange
         ? `Cambio a ${pendingChange.toPlan.name}. ${pendingChange.nextAction === "requote" ? "Cotización anterior" : "Importe cotizado"}: ${recoveryAmount(pendingChange.quote.amountMinor, pendingChange.quote.currency)}. ${pendingMessages[pendingChange.nextAction]}` : "");
@@ -559,6 +596,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     planSelect.addEventListener("change", () => {
       if (planCatalog?.plans.some(plan => plan.code === planSelect.value)) catalogSelection = planSelect.value;
       reviewedPlan = null; changeIdempotencyKey = "";
+      renderAccountActions();
     });
 
     const trialPurchase = bindTrialPurchase(root, {
@@ -1011,7 +1049,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       }
     });
     const continueToUpgradeCheckout = async (change: PlanChange, isCurrent: () => boolean) => {
-      if (subscriptionRefreshing || !accessToken || !isCurrent() || change.nextAction !== "checkout") return false;
+      if (subscriptionRefreshing || !accessToken || !isCurrent() || !canReviewPaidPlanChange() || change.nextAction !== "checkout") return false;
       if (!checkoutIdempotencyKey) checkoutIdempotencyKey = createIdempotencyKey();
       const response = await fetch(`${apiUrl}/v1/me/billing/checkout-sessions`, {
         method: "POST",
@@ -1032,7 +1070,12 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     };
 
     changePlanButton.addEventListener("click", async () => {
-      if (subscriptionRefreshing || planBusy || !accessToken || !accountLogin || planSection.hidden || pendingProblem) return;
+      if (subscriptionRefreshing || planBusy || customerContract.isEngaged?.() || !accessToken || !accountLogin || planSection.hidden || pendingProblem || !canReviewPaidPlanChange()) { renderAccountActions(); return; }
+      if (pendingChange?.nextAction === "review_contract" && currentSubscription) {
+        await customerContract.beforePlanChange({ change: pendingChange, fromPlanCode: currentSubscription.plan.code,
+          currentPeriodStart: currentSubscription.currentPeriodStart!, currentPeriodEnd: currentSubscription.currentPeriodEnd! });
+        return;
+      }
       if (pendingChange?.nextAction === "checkout") {
         const token = accessToken;
         const login = accountLogin;
@@ -1070,23 +1113,24 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       }
       reviewedPlan = { target: planSelect.value, subscription: currentSubscription, login: accountLogin, token: accessToken };
       field("target-plan-name").textContent = planNames[reviewedPlan.target];
-      field("plan-change-copy").textContent = `El servidor confirmará si corresponde un cobro proporcional o un cambio al finalizar el periodo actual (${formatDate(currentSubscription.currentPeriodEnd)}). Tus datos no se eliminarán.`;
+      field("plan-change-copy").textContent = `Consultarás una oferta sin compromiso. El servidor confirmará el cargo proporcional o la programación al finalizar el período actual (${paidPlanDate(currentSubscription.currentPeriodEnd!)}). Después revisarás el contrato de este cambio; nada se cobra ni programa antes de aceptarlo. Tus datos se conservan.`;
       planDialog.showModal();
     });
 
     confirmPlanChange.addEventListener("click", async (event) => {
       event.preventDefault();
-      if (subscriptionRefreshing || planBusy || !accessToken) return;
+      if (subscriptionRefreshing || planBusy || customerContract.isEngaged?.() || !accessToken || !canReviewPaidPlanChange()) { renderAccountActions(); return; }
       const reviewed = reviewedPlan;
       if (!reviewed || planSection.hidden || pendingProblem || reviewed.token !== accessToken
-        || reviewed.login !== accountLogin || reviewed.subscription !== currentSubscription) return;
+        || reviewed.login !== accountLogin || reviewed.subscription !== currentSubscription || reviewed.target === currentSubscription?.plan.code) return;
       if (reviewed.pendingId) {
         if (!pendingChange || pendingChange.nextAction !== "requote" || pendingChange.subscriptionChangeId !== reviewed.pendingId
           || pendingChange.toPlan.code !== reviewed.target) return;
       } else if (pendingChange || catalogBusy || !planCatalog || !planCatalog.plans.some(plan => plan.code === reviewed.target) || reviewed.target !== planSelect.value) return;
       const token = accessToken;
       const login = accountLogin;
-      const isCurrent = () => token === accessToken && login === accountLogin;
+      const subscription = currentSubscription!;
+      const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription;
       let navigating = false;
       planBusy = true;
       renderAccountActions();
@@ -1107,31 +1151,21 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         if (!response.ok) throw body;
         const change = readPlanChange(body);
         if (change.toPlan.code !== reviewed.target) throw new UpgradeValidationError("La cotización corresponde a otro plan. Actualiza Mi cuenta antes de pagar.");
+        if (reviewed.pendingId && ["wait_for_payment", "wait_for_activation"].includes(change.nextAction)) {
+          pendingChange = change; planDialog.close();
+          accountStatus.textContent = "El servidor indica un pago pendiente de confirmación o aplicación. Actualiza su estado; no prepares otro pago.";
+          return;
+        }
+        if (change.status !== "quoted" || change.nextAction !== "review_contract")
+          throw new UpgradeValidationError("No recibimos una oferta contractual sin compromiso. Actualiza Mi cuenta antes de continuar.");
         if (change.subscriptionChangeId !== pendingChange?.subscriptionChangeId) checkoutIdempotencyKey = "";
         pendingChange = change;
         planDialog.close();
-        if (pendingChange.nextAction === "wait_for_period_end") {
-          planSection.hidden = true;
-          accountStatus.textContent = `Cambio a ${pendingChange.toPlan.name} programado para el ${formatDate(pendingChange.effectiveAt)}. Tus datos se conservarán.`;
-          accountStatus.dataset.state = "success";
-          return;
-        }
-        if (pendingChange.nextAction !== "checkout") {
-          accountStatus.textContent = "Cambio registrado. Revisa su estado antes de preparar otro pago.";
-          accountStatus.dataset.state = "";
-          return;
-        }
-        const amount = recoveryAmount(pendingChange.quote.amountMinor, pendingChange.quote.currency);
-        accountStatus.textContent = `Prorrateo confirmado: ${amount}. Preparando el pago seguro…`;
-        accountStatus.dataset.state = "success";
-        try {
-          navigating = await continueToUpgradeCheckout(pendingChange, isCurrent);
-        } catch (error) {
-          if (!isCurrent()) return;
-          accountStatus.textContent = `${messageFrom(error, "No fue posible abrir el pago seguro.")} La cotización sigue disponible en esta sesión.`;
-          accountStatus.dataset.state = "error";
-          changePlanButton.textContent = "Continuar al pago";
-        }
+        accountStatus.textContent = `Oferta preparada sin compromiso. ${change.changeType === "upgrade" ? "Cargo proporcional cotizado" : "Cargo ahora"}: ${recoveryAmount(change.quote.amountMinor, change.quote.currency)}. Revisa las fechas y el contrato antes de aceptar.`;
+        accountStatus.dataset.state = "";
+        planBusy = false; renderAccountActions();
+        await customerContract.beforePlanChange({ change, fromPlanCode: subscription.plan.code,
+          currentPeriodStart: subscription.currentPeriodStart!, currentPeriodEnd: subscription.currentPeriodEnd! });
       } catch (error) {
         if (!isCurrent()) return;
         accountStatus.textContent = messageFrom(error, error instanceof UpgradeValidationError ? error.message : "No fue posible solicitar el cambio de plan.");
