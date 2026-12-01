@@ -1,5 +1,29 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-30 — Consentimiento de tarjeta según el contrato programado (staging)
+
+- Nueva rama desde origin/develop56a0bdc, revisado y avanzado por fast-forward;
+  este repositorio aún no ofrece sync:check ni comprobador común instalado.
+- Con scheduled/wait_for_period_end se consulta GET del contrato del mismo
+  changeId y se exige aceptación y oferta paid_plan_change coherente con la
+  suscripción, origen, destino, período, ajuste y fechas. Se reutiliza
+  readCustomerContract; nunca se llama a aceptación ni se toma el precio del
+  catálogo o el importe proporcional0 como tarifa de renovación.
+- La autorización de nueva tarjeta presenta offer.amountMinor/billingInterval
+  y effectiveAt en Colombia. Un cambio de condiciones limpia las casillas y
+  descarta tokenizaciones anteriores. GET fallido, no aceptado o ajeno impide
+  un registro nuevo, sin modificar fuentes guardadas ni las puertas de POS,
+  cancelación o recuperación. El callback también exige las condiciones vigentes.
+- Consumidores: Mi cuenta y la API existente de contratos/fuentes. Sin cambio
+  HTTP, permisos, datos, precios, esquema SQL o consentimiento del servidor:
+  payment-sources conserva recurringConsent:true genérico. Se consulta el
+  contrato aceptado aunque haya vencido su antigua ventana de cotización.
+- Regresiones sin red: tarifas congeladas49900/59900, precio actual distinto,
+  quote0, contrato ajeno/no aceptado, respuestas y JSON tardíos,401 de sesión
+  previa, cambio de condiciones con widget abierto y liberación de busy tras
+  invalidar scope con el mismo token. Comandos Node24: npm run check y
+  npm run test:web. Esta fuente no acredita navegador, tarjeta real o despliegue.
+
 ## 2026-11-30 — Contrato del destino pagado y período futuro (sólo staging)
 
 - Mi cuenta reutiliza el diálogo contractual para revisar y aceptar cambios de
