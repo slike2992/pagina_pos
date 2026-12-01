@@ -117,6 +117,43 @@ const contractCalls = (h, method) => h.calls.filter(call => new URL(call.url).pa
 const paymentCalls = h => h.calls.filter(call => new URL(call.url).pathname.endsWith('/trial-checkout'));
 const treeText = node => [node.textContent, ...node.children.map(treeText)].join('\n');
 
+for (const mode of ['approved', 'server-contract-required', 'wrong-reference', 'wrong-period', 'wrong-amount', 'ordinary-contract']) {
+  test(`actual recovery checkout preserves its server contract: ${mode}`, async () => {
+    const start='2030-01-15T00:00:00.000Z', end='2030-02-15T00:00:00.000Z';
+    const issue={subscriptionPeriodId:id(10),status:'failed',paymentStatus:'declined',periodStart:start,periodEnd:end,
+      amountMinor:4990000,currency:'COP',reference:'REN-QA-ONE',recordedAt:'2030-01-15T00:01:00.000Z'};
+    const offer={type:'recovery',subscriptionId:id(1),status:'available',blockReason:null,periodStart:start,periodEnd:end,
+      amountMinor:4990000,currency:'COP',needsFurtherRecovery:false,orderId:id(4),checkoutSessionId:null,expiresAt:'2030-01-17T00:00:00.000Z'};
+    const reference=mode==='wrong-reference'?'REN-OTHER':issue.reference;
+    const amount=mode==='wrong-amount'?7990000:4990000;
+    const expiration='2030-01-17T00:00:00.000Z';
+    const url=new URL('https://checkout.wompi.co/p/');
+    url.searchParams.set('redirect-url',`https://web.example.invalid/pago/resultado?checkoutSessionId=${id(5)}`);
+    for(const [k,v] of Object.entries({reference,currency:'COP','amount-in-cents':String(amount),'expiration-time':expiration}))url.searchParams.set(k,v);
+    const result={checkoutSessionId:id(5),checkoutUrl:url.href,reference,amountInCents:amount,currency:'COP',expirationTime:expiration,
+      recovery:{subscriptionId:id(1),subscriptionPeriodId:mode==='wrong-period'?id(99):id(10),periodStart:start,periodEnd:end,needsFurtherRecovery:false}};
+    const h=browser({account:true,now:Date.parse('2030-01-16T00:00:00.000Z'),
+      subscription:{status:'past_due',trial:null,plan:{code:'basic',name:'Básico'},price:{amountMinor:4990000,currency:'COP',billingInterval:'monthly'},
+        currentPeriodStart:'2029-12-15T00:00:00.000Z',currentPeriodEnd:start,
+        ...(mode==='ordinary-contract'?{}:{renewalIssue:issue})},
+      recovery:()=>reply(offer),changeCheckout:()=>mode==='server-contract-required'
+        ?reply({error:{code:'customer_contract_required',message:'Contrato requerido por el servidor'}},409):reply(result)});
+    await h.login();await h.click('prepare-recovery');
+    const posts=h.calls.filter(c=>new URL(c.url).pathname==='/v1/me/billing/checkout-sessions');
+    assert.equal(contractCalls(h,'POST').length,0,'Never manufactures an acceptance.');
+    if(mode==='ordinary-contract') {
+      assert.equal(posts.length,0);assert.equal(h.get('[data-contract-dialog]').open,true);return;
+    }
+    assert.equal(posts.length,1);assert.deepEqual(JSON.parse(posts[0].body),{type:'recovery',subscriptionId:id(1),expectedPeriodStart:start});
+    assert.equal(h.get('[data-contract-dialog]').open,false,'A renewal must not open a different first-purchase offer.');
+    assert.equal(h.get("[data-action='pay-recovery']").hidden,mode!=='approved',h.get('.recovery-status').textContent);
+    if(mode==='approved') {
+      assert.equal(new URL(h.get("[data-action='pay-recovery']").href).searchParams.get('reference'),issue.reference);
+      await h.click('prepare-recovery');assert.equal(h.calls.filter(c=>new URL(c.url).pathname==='/v1/me/billing/checkout-sessions').length,1);
+    } else assert.equal(h.get('.recovery-status').dataset.state,'error');
+  });
+}
+
 const paidNow = Date.parse('2030-01-01T12:00:00.000Z');
 const paidReview = (type = 'upgrade') => ({
   change: { subscriptionChangeId: id(10), changeType: type, status: 'quoted',
