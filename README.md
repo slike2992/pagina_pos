@@ -1,5 +1,26 @@
 # Cripton — web comercial y portal de acceso
 
+Cancelación explícita del intento de pago durante la prueba (1/dic, sólo web):
+Mi cuenta muestra «Cancelar intento de pago» dentro de la selección de plan sólo
+si `cancellation.canRequest` lo autoriza. Confirma la orden/revisión en un diálogo
+nativo y envía el POST compatible del integrador; no acepta condiciones ni inicia
+un cobro. Los estados de espera/revisión bloquean checkout, muestran el mensaje
+del servidor y las fechas en hora Colombia. La solicitud no acredita revocación
+inmediata del enlace ni ausencia de pago: no se debe pagar un plan equivocado.
+«Actualizar elección y capacidades» consulta el estado; no hay polling ni replay
+automático. Si la API omite `cancellation`, conserva el flujo anterior.
+El mensaje de la API se presenta una sola vez, con fecha de solicitud y fecha
+límite; una revisión de soporte no se anuncia como una comprobación automática.
+[contracts/api-features.json](contracts/api-features.json) exige
+`subscriptions.trial-payment-cancellation.v1`. El empaquetador del padre debe
+incorporar apiFeatures al BUILD-MANIFEST y aplicar su control de compatibilidad
+al publicar; este repositorio no contiene un publicador propio.
+Contrato, coordinación y evidencia en [CROSS](docs/CROSS_BRANCH_CHANGES.md).
+Último ajuste Node24.22.3:534 pruebas enfocadas aprobadas, Astro check100 archivos
+sin incidencias y build staging38 páginas. La suite completa previa Node26.13.1
+aprobó979/979 en `npm run test:web`. Sin navegador, aceptación/pago real,
+commit propio ni deploy; la validación integrada corresponde al padre.
+
 Consentimiento de nueva tarjeta con cambio programado (staging, 30/nov): Mi
 cuenta consulta sólo por GET el contrato ya aceptado del mismo cambio y valida
 su suscripción, origen, destino y fechas con el lector contractual existente.

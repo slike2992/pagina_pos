@@ -70,6 +70,7 @@ function browser(options = {}) {
       if (route === '/v1/public/plans') return options.catalog ? options.catalog(call) : reply({}, 503);
       if (route === '/v1/auth/pos-sso') return reply({ redirectUrl: 'https://pos.example.invalid/auth/sso?ticket=qa' });
       if (route === '/v1/me/subscription/trial-purchase') return options.trialPurchase ? options.trialPurchase(call, subscription) : reply(trialPurchaseFixture(subscription));
+      if (route === '/v1/me/subscription/trial-purchase/cancel-payment') return options.cancelTrialPayment ? options.cancelTrialPayment(call,subscription) : assert.fail('Unexpected cancellation');
       if (route === '/v1/me/subscription/trial-checkout') return options.checkout ? options.checkout(call) : reply(checkout());
       if (route === '/v1/me/subscription/change') return options.planChange ? options.planChange(call) : assert.fail('Unexpected paid quote');
       if (/^\/v1\/me\/subscription\/changes\/[^/]+\/contract$/.test(route)) return options.changeContract ? options.changeContract(call) : assert.fail('Unexpected change contract');
@@ -973,6 +974,37 @@ test('closing a reviewed contract immediately restores the explicit purchase sel
   assert.equal(h.get('#trial-purchase-plan').disabled,true);h.get('[data-contract-dialog]').close();await flush();
   assert.equal(h.get('#trial-purchase-plan').disabled,false);assert.equal(h.get("[data-action='refresh-trial-purchase']").disabled,false);
   assert.equal(paymentCalls(h).length,0);
+});
+
+test('cancelling a trial payment invalidates the real contract and rereads it without accepting or continuing checkout',async()=>{
+  const hold=Promise.withResolvers();let cancelled=false;
+  const view=subscription=>trialPurchaseFixture(subscription,{canSelect:cancelled,canCheckout:!cancelled,
+    currentOrder:{orderId:id(4),reference:'QA-CANCEL',status:'pending_payment',expiresAt:'2099-01-01T00:00:00Z'},
+    cancellation:{state:cancelled?'waiting_expiry':'available',canRequest:!cancelled,
+      requestedAt:cancelled?'2026-12-01T01:00:00Z':null,safeAfter:null,message:'Consulta el estado del intento.'}});
+  const h=browser({account:true,trialPurchase:(_call,subscription)=>reply(view(subscription)),
+    contract:()=>reply(fixture({accepted:true,contractId:id(3)})),cancelTrialPayment:()=>hold.promise});
+  await h.login();const reads=contractCalls(h,'GET').length,subscription=plain(h.subscription);
+  await h.click('cancel-trial-payment');const pending=h.click('confirm-cancel-trial-payment');await flush();
+  assert.equal(h.get('[data-contract-receipt]').hidden,true,'the old contractual evidence is invalidated before the POST resolves');
+  await h.click('contract-trial');assert.equal(paymentCalls(h).length,0);
+  cancelled=true;hold.resolve(reply(view(h.subscription)));await pending;
+  assert.equal(contractCalls(h,'GET').length,reads+1);assert.equal(contractCalls(h,'POST').length,0);
+  assert.equal(paymentCalls(h).length,0);assert.equal(h.get("[data-action='contract-trial']").disabled,true);
+  assert.deepEqual(h.subscription,subscription);assert.equal(h.get('.account-panel').hidden,false);
+  assert.equal(h.navigations.length,0);
+});
+
+test('an open real contract keeps its party and declarations when cancellation clicks are attempted',async()=>{
+  const h=browser({account:true,trialPurchase:(_call,subscription)=>reply(trialPurchaseFixture(subscription,{
+    currentOrder:{orderId:id(4),reference:'QA-OPEN',status:'pending_payment',expiresAt:'2099-01-01T00:00:00Z'},
+    cancellation:{state:'available',canRequest:true,requestedAt:null,safeAfter:null,message:'Intento disponible.'},
+  }))});await h.login();await h.click('contract-trial');h.fill();const before=plain([...h.fields].map(([key,field])=>[key,field.value,field.checked]));
+  await h.click('cancel-trial-payment');await h.click('confirm-cancel-trial-payment');
+  assert.equal(h.get('[data-contract-dialog]').open,true);
+  assert.deepEqual(plain([...h.fields].map(([key,field])=>[key,field.value,field.checked])),before);
+  assert.equal(h.calls.some(call=>call.url.endsWith('/cancel-payment')),false);
+  assert.equal(contractCalls(h,'POST').length,0);assert.equal(paymentCalls(h).length,0);
 });
 
 for (const [name,digest] of [
