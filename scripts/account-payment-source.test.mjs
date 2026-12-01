@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
+import { trialPurchaseFixture } from './trial-purchase-fixture.mjs';
 
 // Run the production TypeScript and entire account controller. No provider code,
 // HTTP request, real timer, local configuration, or payment data is used here.
@@ -16,6 +17,7 @@ const recoveryCode = compile(await readFile(new URL('../src/lib/subscription-rec
 const plansCode = compile(await readFile(new URL('../src/lib/account-plans.ts', import.meta.url), 'utf8'));
 const upgradeCode = compile(await readFile(new URL('../src/lib/subscription-upgrade.ts', import.meta.url), 'utf8'));
 const trialCode = compile(await readFile(new URL('../src/lib/subscription-trial.ts', import.meta.url), 'utf8'));
+const trialPurchaseCode = compile(await readFile(new URL('../src/lib/trial-purchase.ts', import.meta.url), 'utf8'));
 const portalCode = compile(await readFile(new URL('../src/lib/portal-return.ts', import.meta.url), 'utf8'));
 const contractCode = compile(await readFile(new URL('../src/lib/customer-contract.ts', import.meta.url), 'utf8'));
 const page = await readFile(new URL('../src/pages/cuenta.astro', import.meta.url), 'utf8');
@@ -165,6 +167,8 @@ async function account(options = {}) {
     } };
   }
   const selectors = ['#login-form', '.status', '#tenant-field', '#tenant', '.account-panel', '.account-status',
+    "[data-section='trial-purchase']", '#trial-purchase-plan', "[data-action='choose-trial-plan']", "[data-action='refresh-trial-purchase']",
+    ...['trial-plan-name','trial-purchase-choice','trial-purchase-preview','trial-purchase-status','trial-purchase-blocking','trial-purchase-resources','trial-purchase-order'].map(name => `[data-field='${name}']`),
     "[data-section='subscription-trial']", "[data-action='contract-trial']", "[data-action='trial-payment-result']", "[data-action='refresh-trial-payment']", "[data-field='trial-payment']", "[data-field='trial-summary']", "[data-field='trial-guidance']", "[data-field='trial-start']", "[data-field='trial-end']",
     "[data-section='fiscal-onboarding']", "[data-action='configure-fiscal']", "[data-field='fiscal-plan-guidance']", "[data-field='fiscal-setup-steps']",
     "[data-action='open-pos']", "[data-action='cancel']", "[data-action='reactivate']", '#cancel-dialog',
@@ -176,7 +180,7 @@ async function account(options = {}) {
     "[data-acceptance='recurring']", "button[type='submit']", "[data-action='logout']", '#email',
     ...['tenant-name', 'principal-name', 'tenant-status', 'plan', 'price', 'subscription-status', 'period-end',
       'cancel-date', 'payment-source-current', 'wompi-terms', 'wompi-personal-data', 'recurring-consent',
-      'target-plan-name', 'plan-change-copy', 'recovery-heading', 'recovery-intro', 'recovery-amount', 'recovery-period', 'recovery-guidance', 'access-guidance',
+      'target-plan-name', 'plan-change-copy', 'plan-change-availability', 'recovery-heading', 'recovery-intro', 'recovery-amount', 'recovery-period', 'recovery-guidance', 'access-guidance',
       'renewal-issue-amount', 'renewal-issue-period', 'renewal-issue-reference', 'renewal-issue-recorded'].map(name => `[data-field='${name}']`)];
   for (const selector of selectors) h.elements.set(selector, h.element());
   const get = selector => h.elements.get(selector);
@@ -245,6 +249,8 @@ async function account(options = {}) {
         tenant: { ...tenant } });
     }
     if (path === '/v1/me/subscription') return options.readSubscription ? options.readSubscription(call, subscription) : reply(subscription);
+    if (path === '/v1/me/subscription/trial-purchase') return reply(trialPurchaseFixture(subscription));
+    if (/^\/v1\/me\/subscription\/changes\/[^/]+\/contract$/.test(path) && options.renewalContract) return options.renewalContract(call, subscription);
     if (path === '/v1/me/customer-contract' && options.contract) {
       if (call.method === 'POST') {
         const response = options.acceptContract ? await options.acceptContract(call) : reply(contractAcceptanceFixture());
@@ -292,12 +298,15 @@ async function account(options = {}) {
     if (name === '../lib/subscription-recovery') return recovery;
     if (name.endsWith('customer-billing')) return { bindCustomerBilling: () => ({ reset() {}, refresh() {} }) };
     if (name === '../lib/customer-support') return { bindCustomerSupport: () => ({ reset() {}, refresh() {} }) };
-    if (name === '../lib/customer-contract') return options.contract
-      ? h.module(contractCode, name => name === '../scripts/client-idempotency' ? idempotency : assert.fail(name))
-      : { bindCustomerContract: () => ({ reset() {}, refresh() {}, beforeCheckout: async () => true, canContinue: () => true, beforeOperation: async () => true, canOperate: () => true }) };
+    if (name === '../lib/customer-contract') {
+      const actual = h.module(contractCode, name => name === '../scripts/client-idempotency' ? idempotency : name === './trial-purchase' ? h.module(trialPurchaseCode)
+        : name === './subscription-upgrade' ? h.module(upgradeCode) : assert.fail(name));
+      return options.contract ? actual : { ...actual, bindCustomerContract: () => ({ reset() {}, refresh() {}, beforeCheckout: async () => true, canContinue: () => true, beforeOperation: async () => true, canOperate: () => true }) };
+    }
     if (name === '../lib/account-plans') return h.module(plansCode);
     if (name === '../lib/subscription-upgrade') return h.module(upgradeCode, name => assert.fail(name));
     if (name === '../lib/subscription-trial') return h.module(trialCode, name => assert.fail(name));
+    if (name === '../lib/trial-purchase') return h.module(trialPurchaseCode);
     if (name === '../lib/portal-return') return h.module(portalCode);
     assert.fail(`unexpected controller import: ${name}`);
   });
@@ -768,6 +777,99 @@ const contractFixture = (changes = {}) => ({ required: true, accepted: false, co
     periodRule: 'trial_remainder_then_paid_or_payment_date' },
   packageSha256: 'a'.repeat(64), offerSha256: 'b'.repeat(64), verifiedEmail: 'qa@example.invalid',
   identityMethod: 'declared_and_verified_email', ...changes });
+
+const consentScheduledChange = (identifier = '44444444-4444-4444-8444-444444444444') => ({
+  subscriptionChangeId: identifier, changeType: 'downgrade', status: 'scheduled', toPlan: { code: 'basic', name: 'Básico' },
+  quote: { amountMinor: 0, currency: 'COP', expiresAt: '2026-11-09T00:30:00.000Z' },
+  effectiveAt: '2026-12-10T05:00:00.000Z', nextAction: 'wait_for_period_end', orderId: null, checkoutSessionId: null, orderStatus: null,
+});
+const consentSubscription = change => ({ plan: { code: 'professional', name: 'Profesional' },
+  price: { amountMinor: 7990000, currency: 'COP', billingInterval: 'monthly' },
+  currentPeriodStart: '2026-11-01T00:00:00.000Z', currentPeriodEnd: change.effectiveAt, pendingChange: change });
+const acceptedRenewalContract = (amount = 4990000, change = consentScheduledChange()) => contractFixture({
+  accepted: true, contractId: contractAcceptanceFixture().contractId, canAccept: false,
+  offerSha256: (amount === 4990000 ? 'd' : 'e').repeat(64),
+  offer: { ...contractFixture().offer, planCode: change.toPlan.code, planName: change.toPlan.name,
+    amountMinor: amount, periodRule: 'paid_plan_change', change: { changeId: change.subscriptionChangeId,
+      changeType: 'downgrade', fromPlanCode: 'professional', fromPlanName: 'Profesional', quotedAmountMinor: 0,
+      effectiveAt: change.effectiveAt, quoteExpiresAt: change.quote.expiresAt,
+      currentPeriodStart: '2026-11-01T00:00:00.000Z', currentPeriodEnd: change.effectiveAt } },
+});
+const renewalContractReads = h => h.calls.filter(c => /\/changes\/[^/]+\/contract$/.test(new URL(c.url).pathname));
+
+for (const amount of [4990000, 5990000]) test(`scheduled new-card consent uses accepted frozen ${amount}, never current/catalog or zero quote`, async () => {
+  const change = consentScheduledChange();
+  const h = await account({ subscription: consentSubscription(change), renewalContract: () => reply(acceptedRenewalContract(amount)) });
+  await h.login();
+  const text = h.get("[data-field='recurring-consent']").textContent;
+  assert.match(text, /Básico/); assert.match(text, amount === 4990000 ? /49\.900,00 COP/ : /59\.900,00 COP/);
+  assert.doesNotMatch(text, /79\.900|por 0,00/); assert.match(text, /10 de diciembre de 2026.*hora Colombia.*contrato aceptado/);
+  const reads = renewalContractReads(h); assert.equal(reads.length, 1); assert.equal(reads[0].method, 'GET');
+  assert.equal(reads[0].headers.authorization, 'Bearer synthetic-auth-1'); assert.equal(reads[0].cache, 'no-store');
+  assert.equal(reads[0].credentials, 'omit'); assert.equal(h.recurring.checked, false);
+  h.consent(); await h.openWidget(); await h.widgets[0].callback(source);
+  assert.equal(h.posts().length, 1); assert.equal(JSON.parse(h.posts()[0].body).recurringConsent, true);
+  assert.equal(JSON.parse(h.posts()[0].body).amountMinor, undefined);
+  assert.equal(renewalContractReads(h).filter(c => c.method !== 'GET').length, 0);
+});
+
+for (const kind of ['http', 'unaccepted', 'foreign-change', 'foreign-subscription', 'foreign-target', 'bad-period', 'bad-hash'])
+test(`scheduled consent ${kind} fails closed only for new registration, never POS/cancellation/recovery`, async () => {
+  const change = consentScheduledChange(), body = acceptedRenewalContract();
+  if (kind === 'unaccepted') { body.accepted = false; body.contractId = null; }
+  if (kind === 'foreign-change') body.offer.change.changeId = '99999999-9999-4999-8999-999999999999';
+  if (kind === 'foreign-subscription') body.offer.subscriptionId = '99999999-9999-4999-8999-999999999999';
+  if (kind === 'foreign-target') body.offer.planCode = 'enterprise';
+  if (kind === 'bad-period') body.offer.change.currentPeriodEnd = '2026-12-11T05:00:00.000Z';
+  if (kind === 'bad-hash') body.offerSha256 = 'invalid';
+  const h = await account({ subscription: { ...consentSubscription(change), autoRenew: false },
+    renewalContract: () => reply(body, kind === 'http' ? 503 : 200), recovery: () => reply(recoveryOfferFixture()) });
+  await h.login(); assert.equal(h.button.disabled, true); assert.equal(h.recurring.disabled, true);
+  assert.match(h.get("[data-field='recurring-consent']").textContent, /No pudimos verificar/);
+  h.consent(); await h.click(); assert.equal(h.posts().length, 0); assert.equal(h.widgets.length, 0); assert.equal(h.appended.length, 0);
+  assert.equal(accountAction(h, 'open-pos').getAttribute('aria-disabled'), null);
+  assert.equal(accountAction(h, 'cancel').disabled, false);
+  assert.equal(recoveryControl(h, 'refresh-recovery').disabled, false);
+  assert.equal(recoveryControl(h, 'prepare-recovery').disabled, false);
+});
+
+for (const phase of ['response', 'json', '401']) test(`stale accepted contract ${phase} cannot restore prior tenant conditions or sign out a new session`, async () => {
+  const hold = deferred(); let first = true;
+  const h = await account({ subscription: consentSubscription(consentScheduledChange()), renewalContract: () => {
+    if (!first) return reply(acceptedRenewalContract(5990000));
+    first = false;
+    return phase === 'json' ? { ok: true, status: 200, json: () => hold.promise } : hold.promise;
+  } });
+  await h.login(); assert.equal(h.button.disabled, true);
+  await h.logout(); await h.login();
+  hold.resolve(phase === 'json' ? acceptedRenewalContract(4990000) : reply(acceptedRenewalContract(4990000), phase === '401' ? 401 : 200));
+  await flush();
+  assert.match(h.get("[data-field='recurring-consent']").textContent, /59\.900,00 COP/);
+  assert.equal(h.get('.account-panel').hidden, false); assert.equal(h.recurring.checked, false); assert.equal(h.posts().length, 0);
+});
+
+test('a verified new scheduled price clears checked consent and rejects an already-open old widget callback', async () => {
+  let amount = 4990000;
+  const h = await account({ subscription: consentSubscription(consentScheduledChange()), renewalContract: () => reply(acceptedRenewalContract(amount)) });
+  await h.login(); h.consent(); await h.openWidget(); const old = h.widgets[0];
+  amount = 5990000; await recoveryClick(h, 'refresh-recovery');
+  assert.match(h.get("[data-field='recurring-consent']").textContent, /59\.900,00 COP/);
+  assert.equal(h.recurring.checked, false); await old.callback(source); assert.equal(h.posts().length, 0);
+  h.consent(); await h.openWidget(); await h.widgets[1].callback(source); assert.equal(h.posts().length, 1);
+});
+
+test('same-token scope invalidation during metadata releases busy and preserves cancellation/refresh', async () => {
+  const hold = deferred(); let delayed = true;
+  const h = await account({ subscription: consentSubscription(consentScheduledChange()),
+    renewalContract: () => reply(acceptedRenewalContract()), metadata: () => delayed ? hold.promise : reply(config) });
+  await h.login(); await accountAction(h, 'cancel').dispatch('click'); await h.get('#confirm-cancel').dispatch('click');
+  delayed = false; hold.resolve(reply(config)); await flush();
+  assert.equal(h.get("[data-field='wompi-terms']").getAttribute('href'), null, 'stale metadata must not apply even with the same token and tariff');
+  assert.equal(recoveryControl(h, 'refresh-recovery').disabled, false);
+  assert.equal(accountAction(h, 'reactivate').disabled, false);
+  await accountAction(h, 'reactivate').dispatch('click'); await flush();
+  assert.equal(h.button.disabled, false); assert.equal(h.recurring.checked, false); assert.equal(h.posts().length, 0);
+});
 
 test('preparing early renewal opens the real contract first and acceptance resumes that exact recovery once without paying', async () => {
   const acceptance = deferred();
@@ -1345,7 +1447,12 @@ test('either deferred refresh GET disables and guards renewal, SSO, SDK and plan
       hold = false; response.resolve(phase === 'subscription' ? reply(view) : activeTenantResponse()); await flush();
       assert.deepEqual([h.button, h.terms, h.data, h.recurring].map(control => control.disabled), sourceBefore);
       assert.equal(accountAction(h, scheduled ? 'reactivate' : 'cancel').disabled, false);
-      for (const control of [h.get('#target-plan'), accountAction(h, 'change-plan'), h.get('#confirm-plan-change')]) assert.equal(control.disabled, scheduled);
+      assert.equal(h.get('#target-plan').disabled, scheduled);
+      for (const control of [accountAction(h, 'change-plan'), h.get('#confirm-plan-change')]) assert.equal(control.disabled, true, 'refresh restores the current plan without offering a redundant review');
+      if (!scheduled) {
+        h.get('#target-plan').value = 'professional'; await h.get('#target-plan').dispatch('change');
+        for (const control of [accountAction(h, 'change-plan'), h.get('#confirm-plan-change')]) assert.equal(control.disabled, false);
+      }
       assert.equal(accountAction(h, 'open-pos').getAttribute('aria-disabled'), null);
       if (scheduled) await accountAction(h, 'reactivate').dispatch('click');
       else await h.get('#confirm-cancel').dispatch('click');
@@ -1435,6 +1542,7 @@ test('failed refresh restores source controls without releasing an ambiguous reg
     const h = await account({ readSubscription: (_call, view) => fail ? reply({}, 503) : reply(view),
       post: () => { throw new TypeError('Synthetic ambiguous registration'); } });
     await h.login();
+    h.get('#target-plan').value = 'professional'; await h.get('#target-plan').dispatch('change');
     if (ambiguous) { h.consent(); await h.openWidget(); await h.widgets[0].callback(source); }
     const disabled = [h.button, h.terms, h.data, h.recurring].map(control => control.disabled);
     fail = true; await recoveryClick(h, 'refresh-recovery');
@@ -1449,13 +1557,18 @@ test('failed refresh restores source controls without releasing an ambiguous reg
 test('plan quote and checkout exclude refresh, and quote retry cannot start while the GET is pending', async () => {
   for (const phase of ['quote', 'checkout']) {
     const response = deferred(), read = deferred(); let holdRead = false, view;
-    const h = await account({ readSubscription: (_call, current) => { view = current; return holdRead ? read.promise : reply(current); },
+    const h = await account({ subscription: phase === 'checkout' ? { pendingChange: { ...planChangeFixture(), orderId: null, checkoutSessionId: null, orderStatus: null } } : {},
+      readSubscription: (_call, current) => { view = current; return holdRead ? read.promise : reply(current); },
       change: () => phase === 'quote' ? response.promise : reply(planChangeFixture()),
       checkout: () => response.promise,
     });
-    await h.login(); h.get('#target-plan').value = 'professional'; await accountAction(h, 'change-plan').dispatch('click');
-    assert.equal(h.get('#plan-dialog').hidden, false);
-    const pending = h.get('#confirm-plan-change').dispatch('click'); await flush();
+    await h.login(); h.get('#target-plan').value = 'professional'; await h.get('#target-plan').dispatch('change');
+    let pending;
+    if (phase === 'quote') {
+      await accountAction(h, 'change-plan').dispatch('click'); assert.equal(h.get('#plan-dialog').hidden, false);
+      pending = h.get('#confirm-plan-change').dispatch('click');
+    } else pending = accountAction(h, 'change-plan').dispatch('click'); // Already accepted server change: resume its checkout.
+    await flush();
     assert.equal(recoveryControl(h, 'refresh-recovery').disabled, true);
     assert.equal(h.get('#confirm-plan-change').disabled, true); assert.equal(accountAction(h, 'change-plan').disabled, true);
     const before = h.calls.length; await recoveryClick(h, 'refresh-recovery'); assert.equal(h.calls.length, before);
@@ -1466,6 +1579,7 @@ test('plan quote and checkout exclude refresh, and quote retry cannot start whil
     await accountAction(h, 'change-plan').dispatch('click'); await h.get('#confirm-plan-change').dispatch('click');
     assert.equal(h.calls.length, during);
     holdRead = false; read.resolve(reply(view)); await flush();
+    if (phase === 'quote') { h.get('#target-plan').value = 'professional'; await h.get('#target-plan').dispatch('change'); }
     assert.equal(accountAction(h, 'change-plan').disabled, false); assert.equal(h.get('#confirm-plan-change').disabled, phase === 'checkout');
     h.get('#target-plan').value = 'professional'; await accountAction(h, 'change-plan').dispatch('click');
     if (phase === 'quote') await h.get('#confirm-plan-change').dispatch('click');

@@ -1,5 +1,37 @@
 # Cripton — web comercial y portal de acceso
 
+Consentimiento de nueva tarjeta con cambio programado (staging, 30/nov): Mi
+cuenta consulta sólo por GET el contrato ya aceptado del mismo cambio y valida
+su suscripción, origen, destino y fechas con el lector contractual existente.
+La casilla muestra la tarifa completa congelada, periodicidad y fecha efectiva
+Colombia; no usa el catálogo ni el ajuste0 del downgrade. No vuelve a aceptar
+el contrato. Cambiar condiciones o sesión limpia las casillas e invalida el
+widget anterior. Una consulta fallida o ajena bloquea sólo un registro nuevo;
+la fuente guardada, POS, cancelación y recuperación conservan sus flujos.
+El POST de fuente mantiene su consentimiento genérico y el mismo esquema.
+Las regresiones usan contratos sintéticos de49900/59900, respuestas tardías,
+fallos y cambio de scope con el mismo token; no registran tarjetas reales.
+
+Cambios de planes ya pagados, preparados sólo para staging (30/nov): Mi cuenta
+bloquea su revisión y confirmación hasta el inicio real del período pagado y
+muestra esa fecha con hora Colombia. POS y renovación conservan su política.
+Elegir el plan actual no abre una revisión. El bloqueo también se comprueba en
+los handlers, aunque se disparen eventos programáticamente.
+
+La API compatible/Control044 debe publicarse primero: POST
+`/v1/me/subscription/change` devuelve `quoted/review_contract` sin comprometer el
+cambio. GET/POST `/v1/me/subscription/changes/:changeId/contract` reutilizan el
+mismo formulario, tres documentos y cinco declaraciones. La oferta exacta del
+cambio distingue cargo proporcional ahora, cambio programado sin cobro, próxima
+tarifa mensual/anual, aplicación y vencimiento de la cotización. Sólo el POST de
+aceptación confirmado permite continuar al checkout o mostrar la programación.
+Los reintentos del checkout mantienen la misma solicitud; refresh, cierre y
+cambio de sesión no aceptan ni continúan por sí solos. Las constancias previas
+siguen consultándose por su contrato histórico. No desplegar este flujo contra
+una API anterior. Validar con Node24: `npm run check`, `npm run test:web` y
+`npm run build`; las pruebas usan transportes simulados y no acreditan pago,
+aceptación real ni publicación. El navegador y despliegue son del integrador.
+
 [Publicación productiva y ramas](docs/RELEASE_PUBLICATION_2026-11-29.md):
 `main` contiene la web publicada en https://cripton.com.co; integración web y
 `develop` conservan el desarrollo. Staging sigue separado. Git y CI no despliegan
@@ -34,6 +66,13 @@ anterior,permite consultar/actualizar y volver a Wompi. El resultado fallido tie
 salida directa a Mi cuenta; al volver con Atrás se actualiza la sesión en memoria.
 La API revalida el historial bajo locks; la web no declara elegible un pago por
 su retorno ni por un estado guardado localmente. Ver docs/CROSS_BRANCH_CHANGES.md.
+
+Elección de otro plan durante la prueba, preparada para staging: Mi cuenta separa
+el plan de prueba del que se va a contratar. Requiere la API trial-purchase del
+integrador; valida capacidades, excepciones y seguridad de pagos en el servidor,
+recarga el contrato tras guardar y envía la revisión elegida al checkout existente.
+La elección no cambia la suscripción ni borra datos. Ver
+[recorrido y compatibilidad](docs/TRIAL_PLAN_PURCHASE_2026-11-29.md).
 
 
 SLA/ANS versionado del 28 de noviembre: [fuentes, rutas y QA](docs/LEGAL_SLA_2026-11-28.md).

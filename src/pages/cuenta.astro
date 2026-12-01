@@ -36,6 +36,25 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           <div><dt>Fin de la prueba (UTC)</dt><dd data-field="trial-end"></dd></div>
         </dl>
         <p data-field="trial-guidance"></p>
+        <section data-section="trial-purchase" hidden aria-labelledby="trial-purchase-heading">
+          <h4 id="trial-purchase-heading">Plan que vas a contratar</h4>
+          <p>Plan en prueba: <strong data-field="trial-plan-name"></strong>. Elegir otro plan conserva tus datos, el plan de prueba y sus fechas hasta que el servidor aplique el pago.</p>
+          <p data-field="trial-purchase-choice"></p>
+          <div class="field">
+            <label for="trial-purchase-plan">Elegir el plan de compra</label>
+            <select id="trial-purchase-plan" disabled aria-describedby="trial-purchase-status"><option value="">Consulta los planes disponibles</option></select>
+          </div>
+          <p data-field="trial-purchase-preview"></p>
+          <div class="actions">
+            <button class="button secondary" data-action="choose-trial-plan" type="button" disabled>Elegir este plan</button>
+            <button class="button secondary" data-action="refresh-trial-purchase" type="button">Actualizar elección y capacidades</button>
+          </div>
+          <p id="trial-purchase-status" data-field="trial-purchase-status" role="status" aria-live="polite"></p>
+          <p data-field="trial-purchase-blocking" role="status" aria-live="polite"></p>
+          <ul data-field="trial-purchase-resources" aria-label="Uso y capacidades del plan elegido"></ul>
+          <p data-field="trial-purchase-order"></p>
+          <p>Las excepciones autorizadas en Control se comprueban al actualizar. No se eliminan datos ni se cancela un enlace de pago desde esta elección. Al preparar el checkout, el POS reserva la capacidad del destino durante el pago para evitar que se exceda.</p>
+        </section>
         <p data-field="trial-payment" role="status" aria-live="polite" hidden></p>
         <div class="actions">
           <button class="button" data-action="contract-trial" type="button" hidden disabled>Contratar plan</button>
@@ -79,6 +98,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         </div>
         <button class="button secondary" data-action="change-plan" type="button" disabled>Revisar cambio</button>
         <div class="plan-catalog-feedback">
+          <p data-field="plan-change-availability" role="status" aria-live="polite" hidden></p>
           <p id="plan-catalog-status" class="status" role="status" aria-live="polite">Consultando planes publicados…</p>
           <button class="text-button" data-action="retry-plans" type="button" hidden>Reintentar consulta de planes</button>
         </div>
@@ -146,7 +166,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         <p data-field="plan-change-copy"></p>
         <div class="actions">
           <button class="button secondary" value="close">Volver</button>
-          <button class="button" id="confirm-plan-change" value="confirm">Confirmar cambio</button>
+          <button class="button" id="confirm-plan-change" value="confirm">Consultar oferta del cambio</button>
         </div>
       </form>
     </dialog>
@@ -154,13 +174,14 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
 
   <script>
     import { bindCustomerSupport } from "../lib/customer-support";
-    import { bindCustomerContract } from "../lib/customer-contract";
+    import { bindCustomerContract, readScheduledRenewalConsent } from "../lib/customer-contract";
     import { bindCustomerBilling } from "../lib/customer-billing";
     import { createIdempotencyKey } from "../scripts/client-idempotency";
     import { prepareWompiSession } from "../lib/wompi-client";
     import { readSubscriptionTrial, readTrialCheckout, trialPaymentPresentation, type SubscriptionTrial } from "../lib/subscription-trial";
+    import { bindTrialPurchase } from "../lib/trial-purchase";
     import { loadAccountPlans, selectAccountPlan, renderAccountPlans, type AccountPlanCatalog } from "../lib/account-plans";
-    import { readPendingPlanChange, readPlanChange, readUpgradeCheckout, UpgradeValidationError, type PlanChange } from "../lib/subscription-upgrade";
+    import { readPendingPlanChange, readPlanChange, readUpgradeCheckout, paidPlanChangeWindow, paidPlanDate, UpgradeValidationError, type PlanChange } from "../lib/subscription-upgrade";
     import { readRenewalIssue, readRecoveryOffer, readRecoveryCheckout, recoveryAmount, recoveryDate, recoveryPeriodText, rememberRecoveryCheckout, type RenewalIssue, type RecoveryOffer, type RecoveryCheckout } from "../lib/subscription-recovery";
 
     type Tenant = { tenantId: string; tenantKey: string; name: string; status: string; role: string };
@@ -224,11 +245,18 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     let changeIdempotencyKey = "";
     let checkoutIdempotencyKey = "";
     let trialCheckoutKey = "";
+    let trialCheckoutChoice = "";
     let trialCheckoutNavigated = false;
     let posSetupIntent = false;
     let paymentSourceConfig: PaymentSourceConfig | null = null;
     let paymentSourceBusy = false;
     let paymentSourceAttempt = "";
+    let sourceConsentGeneration = 0;
+    let sourceConsentScope = "";
+    let sourceConsentKey = "";
+    let sourceConsentTerms = "";
+    let sourceConsentPending: Promise<boolean> | null = null;
+    let sourceRegistrationBlocked = false;
     let accountLogin: LoginResult | null = null;
     let recoveryOffer: RecoveryOffer | null = null;
     let recoveryCheckout: RecoveryCheckout | null = null;
@@ -236,11 +264,14 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     let recoverySnapshot = "";
     let recoveryBusy = false;
     let recoveryGeneration = 0;
+    let recoveryPlanRevision = 0;
+    let recoveryPlanRefreshQueued = false;
     let contractCheckoutContinuation: (() => Promise<void>) | null = null;
     let posBusy = false;
     let renewalBusy = false;
     let subscriptionRefreshing = false;
     let planBusy = false;
+    let trialPurchaseBusy = false;
     let catalogBusy = false;
     let catalogGeneration = 0;
     let planCatalog: AccountPlanCatalog | null = null;
@@ -258,7 +289,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     const customerContract = bindCustomerContract(root, {
       apiUrl,
       requestedContractId: linkedId("contract", "case"),
-      getContext: () => accessToken && accountLogin && currentSubscription && !subscriptionRefreshing
+      getContext: () => accessToken && accountLogin && currentSubscription && !subscriptionRefreshing && !trialPurchaseBusy
         && ["owner", "admin", "billing", "member"].includes(accountLogin.tenant.role)
         ? { accessToken, tenantId: accountLogin.tenant.tenantId, subscriptionId: currentSubscription.subscriptionId,
           session: currentSubscription, canContract: ["owner", "admin", "billing"].includes(accountLogin.tenant.role) }
@@ -270,6 +301,32 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         await continuation?.();
       },
       onOperate: () => openPos(null, posSetupIntent, true),
+      canReviewPlanChange: () => canReviewPaidPlanChange(),
+      onPlanChangeAccepted: async change => {
+        if (!canReviewPaidPlanChange() || pendingChange?.subscriptionChangeId !== change.subscriptionChangeId) return;
+        pendingChange = change;
+        if (change.nextAction === "wait_for_period_end") {
+          refreshRecoveryAfterPlanChange();
+          invalidateSourceConsent();
+          void loadSourceConsent();
+          void preparePaymentSource();
+          accountStatus.textContent = `Cambio a ${change.toPlan.name} programado para el ${paidPlanDate(change.effectiveAt)}. No se cobra ahora. Tus datos se conservarán.`;
+          accountStatus.dataset.state = "success";
+          renderAccountActions(); return;
+        }
+        const token = accessToken, login = accountLogin, subscription = currentSubscription;
+        const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription;
+        planBusy = true; let navigating = false; renderAccountActions();
+        try { navigating = await continueToUpgradeCheckout(change, isCurrent); }
+        catch (error) {
+          if (isCurrent()) {
+            accountStatus.textContent = messageFrom(error, "La aceptación se registró, pero no pudimos abrir el pago. Reanuda el pago de este mismo cambio desde Mi cuenta.");
+            accountStatus.dataset.state = "error";
+          }
+        } finally { if (isCurrent()) { planBusy = navigating; renderAccountActions(); } }
+      },
+      getPurchaseChoice: () => hasOpenTrial() ? trialPurchase.getChoice() : undefined,
+      onStateChange: () => renderAccountActions(),
     });
     const customerBilling = bindCustomerBilling(root, {
       apiUrl,
@@ -330,6 +387,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       && ["active", "restricted"].includes(accountLogin.tenant.status));
     const renewalScheduled = () => Boolean(currentSubscription?.cancelAtPeriodEnd || currentSubscription?.status === "cancel_at_period_end");
     const hasOpenTrial = () => Boolean(currentSubscription?.trial && currentSubscription.trial.status !== "converted");
+    const canReviewPaidPlanChange = () => Boolean(accessToken && accountLogin && currentSubscription && !hasOpenTrial()
+      && ["owner", "admin", "billing"].includes(accountLogin.tenant.role) && !renewalScheduled()
+      && currentSubscription.status === "active"
+      && paidPlanChangeWindow(currentSubscription.currentPeriodStart, currentSubscription.currentPeriodEnd) === "current");
     const canQueryRecovery = () => Boolean(accessToken && accountLogin && currentSubscription && !hasOpenTrial()
       && ["owner", "admin", "billing"].includes(accountLogin.tenant.role) && !renewalScheduled()
       && ["active", "past_due", "grace", "restricted", "suspended"].includes(currentSubscription.status)
@@ -358,7 +419,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       const paymentView = trialPaymentPresentation(trial?.payment);
       trialContract.textContent = paymentView.label;
       const trialPaymentConfirmed = trial?.payment?.status === "approved" || trial?.payment?.status === "fulfilled";
-      trialContract.disabled = trialContract.hidden || trialPaymentConfirmed || subscriptionRefreshing || planBusy || renewalBusy || paymentSourceBusy;
+      trialContract.disabled = trialContract.hidden || trialPaymentConfirmed || subscriptionRefreshing || planBusy || renewalBusy || paymentSourceBusy
+        || posBusy || recoveryBusy || trialPurchaseBusy || !trialPurchase.canCheckout();
       field("trial-payment").textContent = paymentView.detail;
       field("trial-payment").hidden = !trial || !paymentView.detail;
       trialPaymentResult.hidden = !trial || !paymentView.resultHref || !accountLogin || !["owner", "admin", "billing"].includes(accountLogin.tenant.role);
@@ -375,7 +437,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           : "Este plan no incluye electrónica. Puedes vender con documentos POS. Si la necesitas, elige un plan con electrónica en Cambiar plan.";
       field("fiscal-setup-steps").hidden = !fiscalVisible || !publishedPlan?.electronicInvoicing;
       fiscalSetupButton.hidden = !fiscalVisible || !publishedPlan?.electronicInvoicing || !["owner", "admin"].includes(accountLogin!.tenant.role);
-      fiscalSetupButton.disabled = fiscalSetupButton.hidden || !canOpenPos() || subscriptionRefreshing || posBusy;
+      fiscalSetupButton.disabled = fiscalSetupButton.hidden || !canOpenPos() || subscriptionRefreshing || posBusy || trialPurchaseBusy;
       const managementAllowed = canManageRenewal();
       const scheduled = renewalScheduled();
       cancelButton.hidden = !managementAllowed || scheduled;
@@ -383,17 +445,28 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       confirmCancel.disabled = subscriptionRefreshing || renewalBusy || cancelButton.hidden;
       reactivateButton.hidden = !managementAllowed || !scheduled;
       reactivateButton.disabled = subscriptionRefreshing || renewalBusy || reactivateButton.hidden;
-      recoveryRefresh.disabled = recoveryBusy || renewalBusy || posBusy || paymentSourceBusy || planBusy;
+      recoveryRefresh.disabled = recoveryBusy || renewalBusy || posBusy || paymentSourceBusy || planBusy || trialPurchaseBusy;
       const planAllowed = Boolean(accountLogin && currentSubscription && !planSection.hidden
-        && ["owner", "admin", "billing"].includes(accountLogin.tenant.role));
+        && ["owner", "admin", "billing"].includes(accountLogin.tenant.role) && canReviewPaidPlanChange());
+      const paidWindow = currentSubscription && !hasOpenTrial()
+        ? paidPlanChangeWindow(currentSubscription.currentPeriodStart, currentSubscription.currentPeriodEnd) : null;
+      const planAvailability = field("plan-change-availability");
+      planAvailability.hidden = planSection.hidden || paidWindow === "current" || paidWindow === null;
+      planAvailability.textContent = paidWindow === "not_started" && currentSubscription?.currentPeriodStart
+        ? `Tu período pagado comienza el ${paidPlanDate(currentSubscription.currentPeriodStart)}. Los cambios de plan estarán disponibles desde esa fecha; actualiza la suscripción entonces. El acceso al POS y la renovación conservan sus controles actuales.`
+        : paidWindow === "expired" ? "El período pagado terminó. Actualiza la suscripción y revisa los períodos pendientes antes de cambiar de plan."
+          : "No pudimos verificar las fechas del período pagado. Actualiza la suscripción antes de cambiar de plan.";
       const pendingAction = pendingChange?.nextAction;
-      const resuming = pendingAction === "checkout" || pendingAction === "requote";
-      planSelect.disabled = subscriptionRefreshing || planBusy || catalogBusy || !planCatalog || !planAllowed || Boolean(pendingChange || pendingProblem);
-      changePlanButton.disabled = subscriptionRefreshing || planBusy || !planAllowed || Boolean(pendingProblem)
+      const resuming = pendingAction === "checkout" || pendingAction === "requote" || pendingAction === "review_contract";
+      const samePlan = !pendingChange && planSelect.value === currentSubscription?.plan.code;
+      const contractEngaged = customerContract.isEngaged?.() ?? false;
+      planSelect.disabled = subscriptionRefreshing || planBusy || contractEngaged || catalogBusy || !planCatalog || !planAllowed || Boolean(pendingChange || pendingProblem);
+      changePlanButton.disabled = subscriptionRefreshing || planBusy || contractEngaged || !planAllowed || Boolean(pendingProblem) || samePlan
         || (pendingChange ? !resuming : catalogBusy || !planCatalog);
       changePlanButton.textContent = pendingAction === "checkout" ? "Reanudar pago del cambio"
-        : pendingAction === "requote" ? "Revisar cotización vigente" : "Revisar cambio";
-      confirmPlanChange.disabled = subscriptionRefreshing || planBusy || !planAllowed || Boolean(pendingProblem)
+        : pendingAction === "requote" ? "Revisar cotización vigente"
+          : pendingAction === "review_contract" ? "Revisar contrato del cambio" : "Revisar cambio";
+      confirmPlanChange.disabled = subscriptionRefreshing || planBusy || contractEngaged || !planAllowed || Boolean(pendingProblem) || samePlan
         || (pendingChange ? pendingAction !== "requote" : catalogBusy || !planCatalog);
       pendingPlanSection.hidden = !accountLogin || !["owner", "admin", "billing"].includes(accountLogin.tenant.role) || !Boolean(pendingChange || pendingProblem);
       const pendingMessages: Record<string, string> = {
@@ -403,12 +476,17 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         requote: "La cotización venció. Solicita explícitamente una cotización vigente antes de pagar; el servidor verificará el historial y calculará el importe.",
         wait_for_period_end: "El cambio está programado para finalizar el período actual.",
         review: "El cambio requiere revisión. Actualiza el estado o contacta a soporte antes de pagar.",
+        review_contract: "La oferta aún no compromete el cambio. Revisa y acepta su contrato antes de pagar o programar su aplicación.",
       };
       field("pending-plan-summary").textContent = pendingProblem || (pendingChange
         ? `Cambio a ${pendingChange.toPlan.name}. ${pendingChange.nextAction === "requote" ? "Cotización anterior" : "Importe cotizado"}: ${recoveryAmount(pendingChange.quote.amountMinor, pendingChange.quote.currency)}. ${pendingMessages[pendingChange.nextAction]}` : "");
       pendingPlanRefresh.disabled = subscriptionRefreshing || recoveryBusy || renewalBusy || posBusy || paymentSourceBusy || planBusy;
       retryPlans.disabled = catalogBusy || subscriptionRefreshing || planBusy;
-      if (canOpenPos() && !posBusy && !subscriptionRefreshing) {
+      if (!sourceConsentCurrent()) {
+        paymentSourceButton.disabled = true;
+        termsAcceptance.disabled = personalDataAcceptance.disabled = recurringAcceptance.disabled = true;
+      }
+      if (canOpenPos() && !posBusy && !subscriptionRefreshing && !trialPurchaseBusy) {
         posLink.href = posUrl;
         posLink.removeAttribute("aria-disabled");
         posLink.removeAttribute("tabindex");
@@ -428,6 +506,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       }
       field("access-guidance").textContent = messages.join(" ");
       field("access-guidance").hidden = messages.length === 0;
+      trialPurchase.render();
     };
 
     const renderAccount = (login: LoginResult, subscription: Subscription) => {
@@ -453,6 +532,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       if (accountLogin !== login) { posBusy = false; renewalBusy = false; }
       accountLogin = login;
       currentSubscription = { ...subscription, renewalIssue: issue, trial };
+      trialPurchase.reset();
       renewalIssueSection.hidden = !issue;
       field("renewal-issue-amount").textContent = issue ? recoveryAmount(issue.amountMinor, issue.currency) : "";
       field("renewal-issue-period").textContent = issue ? recoveryPeriodText(issue) : "";
@@ -466,7 +546,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       field("subscription-status").textContent = statusLabels[subscription.status] ?? subscription.status;
       field("period-end").textContent = hasOpenTrial() ? "Sin período pagado durante la prueba" : formatDate(subscription.currentPeriodEnd);
       if (hasOpenTrial()) field("price").textContent += " después de la prueba";
-      field("recurring-consent").textContent = `Autorizo la renovación automática de ${subscription.plan.name} por ${new Intl.NumberFormat("es-CO", { style: "currency", currency: subscription.price.currency, maximumFractionDigits: 0 }).format(subscription.price.amountMinor / 100)} ${subscription.price.currency} ${subscription.price.billingInterval === "annual" ? "al año" : "al mes"}, desde mi próximo periodo. Puedo cancelar la renovación desde Mi cuenta.`;
+      invalidateSourceConsent();
+      field("recurring-consent").textContent = "Verificando las condiciones de la próxima renovación…";
       field("cancel-date").textContent = formatDate(subscription.currentPeriodEnd);
       const scheduled = subscription.cancelAtPeriodEnd || subscription.status === "cancel_at_period_end";
       const canManage = ["owner", "admin", "billing"].includes(login.tenant.role);
@@ -479,10 +560,12 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       renderAccountActions();
       loginForm.hidden = true;
       panel.hidden = false;
+      void loadSourceConsent();
       void refreshPlanCatalog();
-      void customerContract.refresh();
+      if (!hasOpenTrial() || !canManage) void customerContract.refresh();
       void customerSupport.refresh();
       void customerBilling.refresh();
+      if (!subscriptionRefreshing) void trialPurchase.refresh();
     };
 
     const refreshPlanCatalog = async () => {
@@ -531,6 +614,23 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     planSelect.addEventListener("change", () => {
       if (planCatalog?.plans.some(plan => plan.code === planSelect.value)) catalogSelection = planSelect.value;
       reviewedPlan = null; changeIdempotencyKey = "";
+      renderAccountActions();
+    });
+
+    const trialPurchase = bindTrialPurchase(root, {
+      apiUrl, createKey: createIdempotencyKey, getCatalog: () => planCatalog, renderPlans: renderAccountPlans,
+      getContext: () => accessToken && accountLogin && currentSubscription && !subscriptionRefreshing && hasOpenTrial()
+        && ["owner", "admin", "billing"].includes(accountLogin.tenant.role)
+        ? { accessToken, tenantId:accountLogin.tenant.tenantId, subscriptionId:currentSubscription.subscriptionId,
+          session:currentSubscription, trialPlanCode:currentSubscription.plan.code,
+          currency:currentSubscription.price.currency, billingInterval:currentSubscription.price.billingInterval } : null,
+      isBlocked: () => subscriptionRefreshing || planBusy || recoveryBusy || renewalBusy || paymentSourceBusy || posBusy
+        || Boolean(customerContract.isEngaged?.()),
+      refreshCatalog: refreshPlanCatalog,
+      onUnauthorized: () => resetAccount("La sesión no es válida o expiró. Vuelve a iniciar sesión."),
+      onInvalidate: () => { contractCheckoutContinuation = null; customerContract.reset(); },
+      reloadContract: () => customerContract.refresh(),
+      onBusy: busy => { trialPurchaseBusy = busy; renderAccountActions(); },
     });
 
     const clearRecoveryLinks = () => {
@@ -540,6 +640,21 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       recoveryResult.hidden = true;
       recoveryResult.removeAttribute("href");
     };
+    const drainRecoveryPlanRefresh = () => {
+      if (!recoveryPlanRefreshQueued || recoveryBusy || !canQueryRecovery()) return;
+      recoveryPlanRefreshQueued = false;
+      void loadRecoveryOffer();
+    };
+    const refreshRecoveryAfterPlanChange = () => {
+      recoveryPlanRevision++;
+      recoveryPlanRefreshQueued = true;
+      recoveryOffer = null;
+      clearRecoveryLinks();
+      recoverySummary.hidden = true;
+      recoveryPrepare.disabled = true;
+      recoveryStatus.textContent = "Actualizando el período según el cambio aceptado…";
+      drainRecoveryPlanRefresh();
+    };
     const stopOnUnauthorized = (response: Response, isCurrent: () => boolean) => {
       if (response.status !== 401) return false;
       if (isCurrent()) resetAccount("La sesión no es válida o expiró. Vuelve a iniciar sesión.");
@@ -547,11 +662,13 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     };
     const loadRecoveryOffer = async (refreshSubscription = false) => {
       if (recoveryBusy || !accessToken || !currentSubscription || !accountLogin) return;
-      if (refreshSubscription && (renewalBusy || posBusy || paymentSourceBusy || planBusy)) return;
+      if (refreshSubscription && (renewalBusy || posBusy || paymentSourceBusy || planBusy || trialPurchaseBusy)) return;
       const token = accessToken;
       const generation = ++recoveryGeneration;
+      const planRevision = recoveryPlanRevision;
       contractCheckoutContinuation = null;
-      const isCurrent = () => token === accessToken && generation === recoveryGeneration;
+      const ownsRequest = () => token === accessToken && generation === recoveryGeneration;
+      const isCurrent = () => ownsRequest() && planRevision === recoveryPlanRevision;
       recoveryBusy = true;
       const sourceControls = [paymentSourceButton, termsAcceptance, personalDataAcceptance, recurringAcceptance];
       const sourceDisabled = sourceControls.map(control => control.disabled);
@@ -657,13 +774,18 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           accountStatus.dataset.state = "error";
         }
       } finally {
-        if (isCurrent()) {
+        if (ownsRequest()) {
           recoveryBusy = false;
           subscriptionRefreshing = false;
-          if (refreshSubscription) { void customerContract.refresh(); void customerSupport.refresh(); void customerBilling.refresh(); }
+          if (refreshSubscription) {
+            if (!hasOpenTrial() || !accountLogin || !["owner", "admin", "billing"].includes(accountLogin.tenant.role)) void customerContract.refresh();
+            void customerSupport.refresh(); void customerBilling.refresh();
+          }
+          if (refreshSubscription) void trialPurchase.refresh();
           if (refreshSubscription) sourceControls.forEach((control, index) => { control.disabled = sourceDisabled[index]; });
           renderAccountActions();
           recoveryRefresh.setAttribute("aria-busy", "false");
+          drainRecoveryPlanRefresh();
         }
       }
     };
@@ -675,8 +797,13 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       const subscription = currentSubscription;
       const generation = recoveryGeneration;
       const offer = recoveryOffer;
-      const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription
-        && generation === recoveryGeneration && offer === recoveryOffer;
+      // A declined renewal already has a server-owned order and its own
+      // contractual checks. Do not replace its accepted destination contract
+      // with a newly generated first-purchase offer. The POST remains decisive.
+      const rejectedRenewal = Boolean(subscription?.renewalIssue && offer.orderId);
+      const ownsRequest = () => token === accessToken && login === accountLogin && subscription === currentSubscription
+        && generation === recoveryGeneration;
+      const isCurrent = () => ownsRequest() && offer === recoveryOffer;
       if (afterAcceptance && !customerContract.canContinue()) return;
       if (!recoveryKey) recoveryKey = createIdempotencyKey();
       const key = recoveryKey;
@@ -686,7 +813,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       recoveryStatus.textContent = "Preparando el checkout de este período…";
       recoveryStatus.dataset.state = "";
       try {
-        if (!afterAcceptance) {
+        if (!afterAcceptance && !rejectedRenewal) {
           const continuation = async () => { if (isCurrent()) await prepareRecoveryCheckout(true); };
           contractCheckoutContinuation = continuation;
           if (!await customerContract.beforeCheckout()) {
@@ -695,7 +822,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           }
           if (contractCheckoutContinuation === continuation) contractCheckoutContinuation = null;
         }
-        if (!isCurrent() || !customerContract.canContinue()) return;
+        if (!isCurrent() || (!rejectedRenewal && !customerContract.canContinue())) return;
         const input = { type: "recovery", subscriptionId: offer.subscriptionId, expectedPeriodStart: offer.periodStart };
         const response = await fetch(`${apiUrl}/v1/me/billing/checkout-sessions`, {
           method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "idempotency-key": key },
@@ -729,10 +856,11 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         recoveryStatus.dataset.state = "error";
         recoveryPrepare.disabled = false;
       } finally {
-        if (isCurrent()) {
+        if (ownsRequest()) {
           recoveryBusy = false;
-          recoveryPrepare.disabled = Boolean(recoveryCheckout);
+          recoveryPrepare.disabled = Boolean(recoveryCheckout) || !recoveryOffer;
           renderAccountActions();
+          drainRecoveryPlanRefresh();
         }
       }
     };
@@ -753,9 +881,85 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       if (url.protocol !== "https:") throw new Error("Wompi devolvió un contrato inseguro.");
       return url.href;
     };
+    function consentScope() { return accessToken && accountLogin && currentSubscription
+      ? JSON.stringify([accessToken, loginGeneration, accountLogin.tenant.tenantId, currentSubscription.subscriptionId,
+        accountLogin.tenant.role, currentSubscription.status, currentSubscription.cancelAtPeriodEnd,
+        currentSubscription.plan.code, currentSubscription.price, currentSubscription.currentPeriodStart, currentSubscription.currentPeriodEnd,
+        pendingChange?.status === "scheduled" ? pendingChange : null, pendingProblem]) : ""; }
+    function sourceConsentCurrent() { return Boolean(sourceConsentKey && sourceConsentScope === consentScope() && !sourceConsentPending); }
+    const invalidateSourceConsent = () => {
+      sourceConsentGeneration++; sourceConsentScope = ""; sourceConsentKey = ""; sourceConsentPending = null;
+      if (!paymentSourceBusy) paymentSourceAttempt = "";
+      termsAcceptance.checked = personalDataAcceptance.checked = recurringAcceptance.checked = false;
+      field("recurring-consent").textContent = "Verificando las condiciones de la próxima renovación…";
+      paymentSourceButton.disabled = true;
+      termsAcceptance.disabled = personalDataAcceptance.disabled = recurringAcceptance.disabled = true;
+    };
+    const loadSourceConsent = (): Promise<boolean> => {
+      if (sourceConsentCurrent()) return Promise.resolve(true);
+      if (sourceConsentPending && sourceConsentScope === consentScope()) return sourceConsentPending;
+      const token = accessToken, login = accountLogin, subscription = currentSubscription, scope = consentScope();
+      const change = pendingChange;
+      if (!scope || !login || !subscription || hasOpenTrial()) return Promise.resolve(false);
+      invalidateSourceConsent(); sourceConsentScope = scope;
+      const generation = sourceConsentGeneration;
+      const current = () => generation === sourceConsentGeneration && scope === consentScope()
+        && token === accessToken && login === accountLogin && subscription === currentSubscription;
+      const task = (async () => {
+        await Promise.resolve(); // Publish the pending promise before any synchronous completion.
+        try {
+          if (!current()) return false;
+          if (pendingProblem) throw new Error("Unverified pending change");
+          let text: string, terms: string;
+          if (change?.status === "scheduled" && change.nextAction === "wait_for_period_end") {
+            field("recurring-consent").textContent = "Verificando la tarifa del cambio aceptado antes de autorizar una nueva tarjeta…";
+            const response = await fetch(`${apiUrl}/v1/me/subscription/changes/${encodeURIComponent(change.subscriptionChangeId)}/contract`, {
+              headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+              credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
+            if (!current() || stopOnUnauthorized(response, current)) return false;
+            if (!response.ok) throw new Error("Contract unavailable");
+            const body: unknown = await response.json();
+            if (!current()) return false;
+            const offer = readScheduledRenewalConsent(body, subscription.subscriptionId, { change, fromPlanCode: subscription.plan.code,
+              currentPeriodStart: subscription.currentPeriodStart!, currentPeriodEnd: subscription.currentPeriodEnd! });
+            terms = JSON.stringify(offer);
+            text = `Autorizo la renovación automática de ${offer.planName} por ${recoveryAmount(offer.amountMinor, offer.currency)} ${offer.billingInterval === "annual" ? "al año" : "al mes"}, desde el ${paidPlanDate(offer.effectiveAt)}, según el contrato aceptado. Puedo cancelar la renovación desde Mi cuenta.`;
+          } else {
+            terms = JSON.stringify([subscription.plan, subscription.price]);
+            text = `Autorizo la renovación automática de ${subscription.plan.name} por ${new Intl.NumberFormat("es-CO", { style: "currency", currency: subscription.price.currency, maximumFractionDigits: 0 }).format(subscription.price.amountMinor / 100)} ${subscription.price.currency} ${subscription.price.billingInterval === "annual" ? "al año" : "al mes"}, desde mi próximo periodo. Puedo cancelar la renovación desde Mi cuenta.`;
+          }
+          if (!current()) return false;
+          if (terms !== sourceConsentTerms) termsAcceptance.checked = personalDataAcceptance.checked = recurringAcceptance.checked = false;
+          sourceConsentTerms = terms; sourceConsentKey = terms; field("recurring-consent").textContent = text;
+          return true;
+        } catch {
+          if (current()) {
+            sourceConsentKey = "";
+            field("recurring-consent").textContent = "No pudimos verificar la tarifa de renovación. Actualiza Mi cuenta antes de autorizar una nueva tarjeta.";
+            termsAcceptance.checked = personalDataAcceptance.checked = recurringAcceptance.checked = false;
+          }
+          return false;
+        } finally { if (current()) {
+          sourceConsentPending = null;
+          if (sourceConsentKey && paymentSourceConfig && !paymentSourceBusy && !sourceRegistrationBlocked) {
+            paymentSourceButton.disabled = false;
+            termsAcceptance.disabled = personalDataAcceptance.disabled = recurringAcceptance.disabled = false;
+          }
+          if (sourceConsentKey && !paymentSourceConfig && !paymentSourceBusy && !sourceRegistrationBlocked && change?.status === "scheduled") void preparePaymentSource();
+          renderAccountActions();
+        } }
+      })();
+      sourceConsentPending = task;
+      return task;
+    };
     const preparePaymentSource = async () => {
-      if (subscriptionRefreshing || paymentSourceBusy || !accessToken || hasOpenTrial()) return;
+      if (subscriptionRefreshing || paymentSourceBusy || !accessToken || hasOpenTrial() || sourceRegistrationBlocked) return;
+      if (!await loadSourceConsent() || !sourceConsentCurrent() || paymentSourceBusy || !accessToken) return;
       const preparingAccessToken = accessToken;
+      const preparingConsent = sourceConsentKey;
+      const preparingGeneration = sourceConsentGeneration;
+      const preparationCurrent = () => accessToken === preparingAccessToken && preparingGeneration === sourceConsentGeneration
+        && sourceConsentCurrent() && sourceConsentKey === preparingConsent;
       paymentSourceBusy = true;
       renderAccountActions();
       paymentSourceButton.disabled = true;
@@ -771,7 +975,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         });
         if (stopOnUnauthorized(currentResponse, () => accessToken === preparingAccessToken)) return;
         const currentBody = await currentResponse.json();
-        if (accessToken !== preparingAccessToken) return;
+        if (!preparationCurrent()) return;
         if (!currentResponse.ok) throw currentBody;
         const current = currentBody.paymentSource as PaymentSource | null;
         field("payment-source-current").textContent = current?.displayHint
@@ -782,7 +986,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         const body = await response.json();
         if (!response.ok) throw body;
         const config = body as PaymentSourceConfig;
-        if (accessToken !== preparingAccessToken) return;
+        if (!preparationCurrent()) return;
         field("wompi-terms").setAttribute("href", safeContractUrl(config.acceptance.permalink));
         field("wompi-personal-data").setAttribute("href", safeContractUrl(config.personalDataAuthorization.permalink));
         paymentSourceConfig = config;
@@ -792,7 +996,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         paymentSourceStatus.textContent = "";
         paymentSourceButton.disabled = false;
       } catch (error) {
-        if (accessToken !== preparingAccessToken) return;
+        if (!preparationCurrent()) return;
         paymentSourceStatus.textContent = messageFrom(error, error instanceof Error ? error.message : "No fue posible preparar el registro seguro.");
         paymentSourceStatus.dataset.state = "error";
         paymentSourceButton.textContent = "Reintentar registro seguro";
@@ -801,12 +1005,14 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         if (accessToken === preparingAccessToken) {
           paymentSourceBusy = false;
           renderAccountActions();
+          if (!preparationCurrent() && sourceConsentCurrent() && !paymentSourceSection.hidden) void preparePaymentSource();
         }
       }
     };
 
     loginForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      trialPurchase.reset();
       customerContract.reset(); customerSupport.reset(); customerBilling.reset();
       const generation = ++loginGeneration;
       const isCurrent = () => generation === loginGeneration;
@@ -857,7 +1063,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     });
 
     paymentSourceButton.addEventListener("click", async () => {
-      if (subscriptionRefreshing || paymentSourceBusy || !accessToken || hasOpenTrial()) return;
+      if (subscriptionRefreshing || paymentSourceBusy || sourceRegistrationBlocked || !accessToken || hasOpenTrial()) return;
+      if (!sourceConsentCurrent()) { await preparePaymentSource(); return; }
       if (!paymentSourceConfig) { await preparePaymentSource(); return; }
       if (!termsAcceptance.checked || !personalDataAcceptance.checked || !recurringAcceptance.checked) {
         paymentSourceStatus.textContent = "Acepta los documentos de Wompi y autoriza la renovación automática para continuar.";
@@ -865,6 +1072,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         return;
       }
       const registrationAccessToken = accessToken;
+      const registrationConsent = sourceConsentKey;
+      const registrationGeneration = sourceConsentGeneration;
+      const registrationCurrent = () => accessToken === registrationAccessToken && registrationGeneration === sourceConsentGeneration
+        && sourceConsentCurrent() && sourceConsentKey === registrationConsent;
       const config = paymentSourceConfig;
       const attempt = createIdempotencyKey();
       paymentSourceAttempt = attempt;
@@ -875,7 +1086,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       paymentSourceStatus.dataset.state = "";
       try {
       const sessionId = await prepareWompiSession(config);
-      if (accessToken !== registrationAccessToken || paymentSourceAttempt !== attempt) return;
+      if (!registrationCurrent() || paymentSourceAttempt !== attempt) return;
       const WidgetCheckout = (window as typeof window & { WidgetCheckout?: WidgetCheckoutConstructor }).WidgetCheckout;
       if (!WidgetCheckout) throw new Error("La ventana segura de Wompi no quedó disponible. Vuelve a intentarlo.");
       const checkout = new WidgetCheckout({
@@ -885,7 +1096,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       });
       let submitted = false;
       checkout.open(async (result) => {
-        if (subscriptionRefreshing || submitted || paymentSourceAttempt !== attempt || accessToken !== registrationAccessToken) return;
+        if (subscriptionRefreshing || submitted || paymentSourceAttempt !== attempt || !registrationCurrent()) return;
         const source = result?.payment_source;
         if (!source || typeof source.token !== "string" || !["CARD", "NEQUI"].includes(source.type)) {
           paymentSourceStatus.textContent = "Wompi no devolvió un medio de pago válido.";
@@ -917,7 +1128,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           });
           if (stopOnUnauthorized(response, () => accessToken === registrationAccessToken && paymentSourceAttempt === attempt)) return;
           const body = await response.json();
-          if (accessToken !== registrationAccessToken || paymentSourceAttempt !== attempt) return;
+          if (!registrationCurrent() || paymentSourceAttempt !== attempt) return;
           if (!response.ok) throw body;
           paymentSourceStatus.textContent = body.displayHint
             ? `${body.displayHint} quedó disponible para la renovación.`
@@ -925,17 +1136,19 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           field("payment-source-current").textContent = body.displayHint ?? "Medio de pago registrado";
           paymentSourceButton.textContent = "Cambiar tarjeta";
           paymentSourceStatus.dataset.state = "success";
+          sourceRegistrationBlocked = false;
           termsAcceptance.checked = false;
           personalDataAcceptance.checked = false;
           recurringAcceptance.checked = false;
           paymentSourceButton.disabled = false;
         } catch (error) {
-          if (accessToken !== registrationAccessToken || paymentSourceAttempt !== attempt) return;
+          if (!registrationCurrent() || paymentSourceAttempt !== attempt) return;
           paymentSourceStatus.textContent = messageFrom(error, "No fue posible confirmar el medio de pago.");
           paymentSourceStatus.dataset.state = "error";
           const code = typeof error === "object" && error && "error" in error
             ? (error as { error?: { code?: string } }).error?.code
             : undefined;
+          sourceRegistrationBlocked = code !== "payment_source_provider_rejected";
           paymentSourceButton.disabled = code !== "payment_source_provider_rejected";
         } finally {
           if (paymentSourceAttempt === attempt && accessToken === registrationAccessToken) {
@@ -962,7 +1175,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       }
     });
     const continueToUpgradeCheckout = async (change: PlanChange, isCurrent: () => boolean) => {
-      if (subscriptionRefreshing || !accessToken || !isCurrent() || change.nextAction !== "checkout") return false;
+      if (subscriptionRefreshing || !accessToken || !isCurrent() || !canReviewPaidPlanChange() || change.nextAction !== "checkout") return false;
       if (!checkoutIdempotencyKey) checkoutIdempotencyKey = createIdempotencyKey();
       const response = await fetch(`${apiUrl}/v1/me/billing/checkout-sessions`, {
         method: "POST",
@@ -983,7 +1196,12 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     };
 
     changePlanButton.addEventListener("click", async () => {
-      if (subscriptionRefreshing || planBusy || !accessToken || !accountLogin || planSection.hidden || pendingProblem) return;
+      if (subscriptionRefreshing || planBusy || customerContract.isEngaged?.() || !accessToken || !accountLogin || planSection.hidden || pendingProblem || !canReviewPaidPlanChange()) { renderAccountActions(); return; }
+      if (pendingChange?.nextAction === "review_contract" && currentSubscription) {
+        await customerContract.beforePlanChange({ change: pendingChange, fromPlanCode: currentSubscription.plan.code,
+          currentPeriodStart: currentSubscription.currentPeriodStart!, currentPeriodEnd: currentSubscription.currentPeriodEnd! });
+        return;
+      }
       if (pendingChange?.nextAction === "checkout") {
         const token = accessToken;
         const login = accountLogin;
@@ -1021,23 +1239,24 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       }
       reviewedPlan = { target: planSelect.value, subscription: currentSubscription, login: accountLogin, token: accessToken };
       field("target-plan-name").textContent = planNames[reviewedPlan.target];
-      field("plan-change-copy").textContent = `El servidor confirmará si corresponde un cobro proporcional o un cambio al finalizar el periodo actual (${formatDate(currentSubscription.currentPeriodEnd)}). Tus datos no se eliminarán.`;
+      field("plan-change-copy").textContent = `Consultarás una oferta sin compromiso. El servidor confirmará el cargo proporcional o la programación al finalizar el período actual (${paidPlanDate(currentSubscription.currentPeriodEnd!)}). Después revisarás el contrato de este cambio; nada se cobra ni programa antes de aceptarlo. Tus datos se conservan.`;
       planDialog.showModal();
     });
 
     confirmPlanChange.addEventListener("click", async (event) => {
       event.preventDefault();
-      if (subscriptionRefreshing || planBusy || !accessToken) return;
+      if (subscriptionRefreshing || planBusy || customerContract.isEngaged?.() || !accessToken || !canReviewPaidPlanChange()) { renderAccountActions(); return; }
       const reviewed = reviewedPlan;
       if (!reviewed || planSection.hidden || pendingProblem || reviewed.token !== accessToken
-        || reviewed.login !== accountLogin || reviewed.subscription !== currentSubscription) return;
+        || reviewed.login !== accountLogin || reviewed.subscription !== currentSubscription || reviewed.target === currentSubscription?.plan.code) return;
       if (reviewed.pendingId) {
         if (!pendingChange || pendingChange.nextAction !== "requote" || pendingChange.subscriptionChangeId !== reviewed.pendingId
           || pendingChange.toPlan.code !== reviewed.target) return;
       } else if (pendingChange || catalogBusy || !planCatalog || !planCatalog.plans.some(plan => plan.code === reviewed.target) || reviewed.target !== planSelect.value) return;
       const token = accessToken;
       const login = accountLogin;
-      const isCurrent = () => token === accessToken && login === accountLogin;
+      const subscription = currentSubscription!;
+      const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription;
       let navigating = false;
       planBusy = true;
       renderAccountActions();
@@ -1058,31 +1277,21 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         if (!response.ok) throw body;
         const change = readPlanChange(body);
         if (change.toPlan.code !== reviewed.target) throw new UpgradeValidationError("La cotización corresponde a otro plan. Actualiza Mi cuenta antes de pagar.");
+        if (reviewed.pendingId && ["wait_for_payment", "wait_for_activation"].includes(change.nextAction)) {
+          pendingChange = change; planDialog.close();
+          accountStatus.textContent = "El servidor indica un pago pendiente de confirmación o aplicación. Actualiza su estado; no prepares otro pago.";
+          return;
+        }
+        if (change.status !== "quoted" || change.nextAction !== "review_contract")
+          throw new UpgradeValidationError("No recibimos una oferta contractual sin compromiso. Actualiza Mi cuenta antes de continuar.");
         if (change.subscriptionChangeId !== pendingChange?.subscriptionChangeId) checkoutIdempotencyKey = "";
         pendingChange = change;
         planDialog.close();
-        if (pendingChange.nextAction === "wait_for_period_end") {
-          planSection.hidden = true;
-          accountStatus.textContent = `Cambio a ${pendingChange.toPlan.name} programado para el ${formatDate(pendingChange.effectiveAt)}. Tus datos se conservarán.`;
-          accountStatus.dataset.state = "success";
-          return;
-        }
-        if (pendingChange.nextAction !== "checkout") {
-          accountStatus.textContent = "Cambio registrado. Revisa su estado antes de preparar otro pago.";
-          accountStatus.dataset.state = "";
-          return;
-        }
-        const amount = recoveryAmount(pendingChange.quote.amountMinor, pendingChange.quote.currency);
-        accountStatus.textContent = `Prorrateo confirmado: ${amount}. Preparando el pago seguro…`;
-        accountStatus.dataset.state = "success";
-        try {
-          navigating = await continueToUpgradeCheckout(pendingChange, isCurrent);
-        } catch (error) {
-          if (!isCurrent()) return;
-          accountStatus.textContent = `${messageFrom(error, "No fue posible abrir el pago seguro.")} La cotización sigue disponible en esta sesión.`;
-          accountStatus.dataset.state = "error";
-          changePlanButton.textContent = "Continuar al pago";
-        }
+        accountStatus.textContent = `Oferta preparada sin compromiso. ${change.changeType === "upgrade" ? "Cargo proporcional cotizado" : "Cargo ahora"}: ${recoveryAmount(change.quote.amountMinor, change.quote.currency)}. Revisa las fechas y el contrato antes de aceptar.`;
+        accountStatus.dataset.state = "";
+        planBusy = false; renderAccountActions();
+        await customerContract.beforePlanChange({ change, fromPlanCode: subscription.plan.code,
+          currentPeriodStart: subscription.currentPeriodStart!, currentPeriodEnd: subscription.currentPeriodEnd! });
       } catch (error) {
         if (!isCurrent()) return;
         accountStatus.textContent = messageFrom(error, error instanceof UpgradeValidationError ? error.message : "No fue posible solicitar el cambio de plan.");
@@ -1156,7 +1365,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     });
     const openPos = async (event: Event | null, setup = false, afterAcceptance = false) => {
       event?.preventDefault();
-      if (subscriptionRefreshing || posBusy || !canOpenPos() || posLink.getAttribute("aria-disabled") === "true") return;
+      if (subscriptionRefreshing || trialPurchaseBusy || posBusy || !canOpenPos() || posLink.getAttribute("aria-disabled") === "true") return;
       if (setup && (fiscalSetupButton.hidden || fiscalSetupButton.disabled)) return;
       if (afterAcceptance && !customerContract.canOperate()) return;
       if (!afterAcceptance) posSetupIntent = setup;
@@ -1203,11 +1412,14 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     fiscalSetupButton.addEventListener("click", (event) => openPos(event, true));
 
     const startTrialCheckout = async (afterAcceptance = false) => {
-      if (subscriptionRefreshing || planBusy || !accessToken || !accountLogin || !currentSubscription
+      if (subscriptionRefreshing || trialPurchaseBusy || planBusy || posBusy || recoveryBusy || renewalBusy || paymentSourceBusy
+        || !accessToken || !accountLogin || !currentSubscription
         || ["approved", "fulfilled"].includes(currentSubscription.trial?.payment?.status ?? "")
-        || !hasOpenTrial() || !currentSubscription.trial?.canConvert || trialContract.hidden) return;
+        || !hasOpenTrial() || !currentSubscription.trial?.canConvert || trialContract.hidden || !trialPurchase.canCheckout()) return;
       const token = accessToken, login = accountLogin, subscription = currentSubscription;
-      const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription;
+      const purchase = trialPurchase.getChoice()!;
+      const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription
+        && trialPurchase.getChoice() === purchase && trialPurchase.canCheckout();
       planBusy = true;
       if (afterAcceptance && !customerContract.canContinue()) { planBusy = false; return; }
       renderAccountActions();
@@ -1221,16 +1433,18 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           if (contractCheckoutContinuation === continuation) contractCheckoutContinuation = null;
         }
         if (!isCurrent() || !customerContract.canContinue()) return;
+        const purchaseSnapshot = JSON.stringify(purchase);
+        if (trialCheckoutChoice !== purchaseSnapshot) { trialCheckoutKey = ""; trialCheckoutChoice = purchaseSnapshot; }
         if (!trialCheckoutKey) trialCheckoutKey = createIdempotencyKey();
         const response = await requestResult(() => fetch(`${apiUrl}/v1/me/subscription/trial-checkout`, {
           method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "idempotency-key": trialCheckoutKey },
-          body: JSON.stringify({ subscriptionId: subscription.subscriptionId }),
+          body: JSON.stringify({ subscriptionId: subscription.subscriptionId, purchaseRevision:purchase.revision }),
         }), unconfirmed);
         if (stopOnUnauthorized(response, isCurrent)) return;
         const body = await requestResult(() => response.json(), unconfirmed);
         if (!isCurrent()) return;
         if (!response.ok) throw body;
-        const checkout = readTrialCheckout(body, location.origin);
+        const checkout = readTrialCheckout(body, location.origin, purchase);
         trialCheckoutNavigated = true;
         navigating = true;
         location.assign(checkout.checkoutUrl);
@@ -1245,14 +1459,17 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     trialContract.addEventListener("click", () => startTrialCheckout());
     trialPaymentRefresh.addEventListener("click", () => { void loadRecoveryOffer(true); });
     window.addEventListener("pageshow", (event) => {
-      if (!event.persisted || !trialCheckoutNavigated || !accessToken || !accountLogin) return;
+      if (!event.persisted || !trialCheckoutNavigated && !posBusy || !accessToken || !accountLogin) return;
       trialCheckoutNavigated = false;
       trialCheckoutKey = "";
       planBusy = false;
+      posBusy = false;
       void loadRecoveryOffer(true);
     });
     const resetAccount = (message = "") => {
+      invalidateSourceConsent(); sourceConsentTerms = ""; sourceRegistrationBlocked = false;
       contractCheckoutContinuation = null;
+      trialPurchase.reset();
       customerContract.reset(); customerSupport.reset(); customerBilling.reset();
       loginGeneration++;
       catalogGeneration++;
@@ -1264,6 +1481,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       accessToken = "";
       accountLogin = null;
       recoveryGeneration++;
+      recoveryPlanRevision++;
+      recoveryPlanRefreshQueued = false;
       recoveryBusy = false;
       subscriptionRefreshing = false;
       planBusy = false;
@@ -1297,6 +1516,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       trialCheckoutKey = "";
       trialCheckoutNavigated = false;
       paymentSourceConfig = null;
+      trialCheckoutChoice = "";
       paymentSourceBusy = false;
       paymentSourceAttempt = "";
       termsAcceptance.checked = false;
@@ -1323,6 +1543,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     const resumePortalSession = async () => {
       const url = new URL(location.href);
       if (!url.searchParams.has("from") && !new URLSearchParams(url.hash.slice(1)).has("portal-ticket")) return;
+      trialPurchase.reset();
       customerContract.reset(); customerSupport.reset(); customerBilling.reset();
       const generation = ++loginGeneration;
       const isCurrent = () => generation === loginGeneration;

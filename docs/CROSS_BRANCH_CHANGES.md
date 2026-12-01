@@ -1,5 +1,144 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-30 — Recuperar el rechazo sin otro contrato inicial
+
+- Cuando GET de suscripción y recuperación coinciden en una renovación
+  rechazada con orden existente, Mi cuenta solicita su checkout al servidor
+  sin reconstruir una oferta inicial. API compatible vuelve a validar contrato
+  de destino, período, rechazo y cupos; un rechazo HTTP no habilita ningún pago.
+  Se conservan las comprobaciones de referencia, período, importe, URL e
+  idempotencia. Las compras/renovaciones ordinarias mantienen su formulario.
+- Consumidores: Mi cuenta y el arreglo SaaS74a75656238f. Sin esquema nuevo,
+  aceptación automática, migración, acceso o débito adicional. Regresiones del
+  controlador real cubren éxito, denegación del servidor, referencias/períodos/
+  importes ajenos y contratación ordinaria. Evidencia Codex se registra aparte.
+
+## 2026-11-30 — Recuperación coherente al aceptar una bajada
+
+- Aceptar el contrato programado invalida inmediatamente la cotización y los
+  enlaces de recuperación del plan anterior. La oferta se vuelve a consultar
+  automáticamente; nunca se presenta la tarifa anterior como pago del destino.
+- Una lectura anterior al contrato, incluso tardía o401, no puede restaurar
+  importes ni cerrar una sesión vigente. Se espera a que termine la operación
+  propia y se consume una sola actualización pendiente, sin iniciar otro POST
+  de checkout ni generar una segunda aceptación.
+- Consumidores: Mi cuenta y el contrato existente GET de recuperación. No se
+  añaden endpoints, permisos, datos almacenados, condiciones ni cobros. Las
+  cuatro regresiones nuevas ejecutan el controlador real con oferta previa,
+  respuesta tardía, fallo y401. La publicación y el recorrido Codex se acreditan
+  después de validar API/worker y ambos perfiles de build.
+
+## 2026-11-30 — Consentimiento de tarjeta según el contrato programado (staging)
+
+- Nueva rama desde origin/develop56a0bdc, revisado y avanzado por fast-forward;
+  este repositorio aún no ofrece sync:check ni comprobador común instalado.
+- Con scheduled/wait_for_period_end se consulta GET del contrato del mismo
+  changeId y se exige aceptación y oferta paid_plan_change coherente con la
+  suscripción, origen, destino, período, ajuste y fechas. Se reutiliza
+  readCustomerContract; nunca se llama a aceptación ni se toma el precio del
+  catálogo o el importe proporcional0 como tarifa de renovación.
+- La autorización de nueva tarjeta presenta offer.amountMinor/billingInterval
+  y effectiveAt en Colombia. Un cambio de condiciones limpia las casillas y
+  descarta tokenizaciones anteriores. GET fallido, no aceptado o ajeno impide
+  un registro nuevo, sin modificar fuentes guardadas ni las puertas de POS,
+  cancelación o recuperación. El callback también exige las condiciones vigentes.
+- Consumidores: Mi cuenta y la API existente de contratos/fuentes. Sin cambio
+  HTTP, permisos, datos, precios, esquema SQL o consentimiento del servidor:
+  payment-sources conserva recurringConsent:true genérico. Se consulta el
+  contrato aceptado aunque haya vencido su antigua ventana de cotización.
+- Regresiones sin red: tarifas congeladas49900/59900, precio actual distinto,
+  quote0, contrato ajeno/no aceptado, respuestas y JSON tardíos,401 de sesión
+  previa, cambio de condiciones con widget abierto y liberación de busy tras
+  invalidar scope con el mismo token. Comandos Node24: npm run check y
+  npm run test:web. Esta fuente no acredita navegador, tarjeta real o despliegue.
+
+## 2026-11-30 — Contrato del destino pagado y período futuro (sólo staging)
+
+- Mi cuenta reutiliza el diálogo contractual para revisar y aceptar cambios de
+  suscripciones pagadas. Consume `quoted/review_contract` y GET/POST
+  `/v1/me/subscription/changes/:changeId/contract`. Comprueba empresa/suscripción,
+  cambio, origen, destino, ajuste, fechas y hashes; no reutiliza el contrato
+  inicial como aprobación de otro plan ni envía aceptación automáticamente.
+- La aceptación habilita el checkout del mismo cambio o su programación al
+  corte. La reanudación y la constancia conservan ese destino. Un período
+  pagado que aún no empieza explica la fecha de disponibilidad y bloquea sólo
+  el cambio de plan; el POS y la renovación mantienen sus controles.
+- Depende del runtime SaaS con Control044/POS062 y
+  `subscriptions.paid-plan-contracts.v1`. Publicar API/borde antes de la web;
+  no promover esta web a producción con el runtime anterior. Ninguna
+  aceptación histórica, política pública ni precio de catálogo se modifica.
+- Validación local:908 pruebas, Astro sin incidencias y build staging38 páginas.
+  La evidencia real de navegador, correos y Sandbox corresponde al integrador;
+  no se equiparan estas pruebas a pagos externos ni se afirma despliegue aún.
+
+## 2026-11-30 — Estado y vencimiento de la compra durante la prueba
+
+- Sólo el panel de elección de compra presenta la orden con etiquetas españolas
+  y su vencimiento en `YYYY-MM-DD HH:mm:ss (hora Colombia)`, zona America/Bogota,
+  siguiendo el formato existente de facturación. Un estado nuevo se muestra como
+  «Estado por confirmar», sin exponer el código ni inferir permisos de pago.
+- El motivo informado por la API conserva su puntuación final al añadir la
+  orientación para continuar el pago vigente; no se duplica el punto. Se mantienen
+  referencia, datos originales y los flags autoritativos de la misma respuesta.
+- Consumidor: panel de compra durante la prueba en Mi cuenta. No cambia el DTO,
+  los endpoints, la autenticación, SSO, el checkout, los importes ni las fechas
+  originales de prueba o sus otros formatos. Sin dependencias o migraciones nuevas.
+- QA local Node24.22.1/pnpm11.25.0:322 pruebas enfocadas aprobadas; `qa:web` con
+  perfil staging pasa Astro100 archivos sin errores, advertencias o hints,
+  build38 páginas y853/853 pruebas. Cubre estados desconocidos, cambio de día en
+  Colombia, offsets ISO y puntuación, preservando las autorizaciones del servidor.
+  La revisión visual de este ajuste queda para el navegador del integrador;
+  este bloque no usa VM/CUA ni despliega en staging o producción.
+
+## 2026-11-29 — Elección de compra durante la prueba (preparación para staging)
+
+- Mi cuenta conserva el plan y fechas de prueba y presenta por separado el plan
+  que se va a contratar, con elección explícita entre los seis planes publicados,
+  precio completo sin prorrateo, uso/capacidades y excepciones efectivas de Control.
+- Consume GET/PUT `/v1/me/subscription/trial-purchase`. PUT envía únicamente
+  `targetPlanCode` y `expectedRevision`, con autenticación e idempotencia. No cambia
+  la suscripción, borra datos, cancela enlaces ni ordena un pago. Los flags
+  `canSelect`/`canCheckout`, recursos y bloqueos proceden de la API compatible.
+- Tras guardar se vuelve a consultar el contrato. La oferta debe coincidir con
+  plan, priceId, importe, moneda y periodicidad elegidos; las constancias históricas
+  y la aceptación operativa gratuita siguen independientes. Checkout conserva su
+  endpoint y subscriptionId y añade `purchaseRevision` siempre desde la nueva UI.
+  Su respuesta debe mantener el importe completo elegido antes de abrir Wompi.
+- Consumidores: API SaaS, contratación, capacidades/overrides de Control y reserva
+  de capacidad en POS durante un pago, que implementa el integrador por separado.
+  Publicar primero la API/proxy compatibles; la web falla cerrada si la vista no
+  puede verificarse. Sin migraciones, versiones legales, precios, claves ni cambios
+  de producción desde este bloque web. No se comparte sesión con Control.
+- Estado en memoria por sesión/tenant/suscripción; respuestas tardías se descartan,
+  no hay replay automático y un PUT incierto exige consulta explícita. El refresh
+  de elección permite volver a comprobar una excepción de Control. No reinicia un
+  formulario contractual abierto ni reutiliza una oferta del destino anterior.
+- Entrega limitada al commit y push propios de `codex/web-trial-plan-purchase-20261129`,
+  sin integrar develop/main ni desplegar. Astro100 archivos sin incidencias,
+  build staging38 páginas y850/850 pruebas locales (438 enfocadas) aprobados.
+  Código/pruebas coincidentes por SHA256 con la evidencia validada; sólo se
+  completa después la documentación de entrega. Comandos y límites en
+  [compra durante la prueba](TRIAL_PLAN_PURCHASE_2026-11-29.md). No se usó navegador
+  o VM: el build Ubuntu y la aceptación conectada permanecen pendientes del integrador.
+
+## 2026-11-29 — PR4 integrado y continuidad de desarrollo
+
+- PR4 integrado mediante squash estándar en main
+  `95d04f36ea7478498fbc41a661c1d8684c9ed701`, con `verify-production` y
+  `verify-staging` aprobados. Su árbol coincide exactamente con la candidata
+  `250ced85f81059910487559cdadd12be4e94e608`: cinco usuarios en ambos Profesional.
+- El merge de historia posterior conserva los commits originales de develop y
+  de la candidata e incorpora main como ancestro. Develop y las ramas fuente
+  reciben ese corte por fast-forward, sin force-push. Sólo avanza documentación
+  de coordinación frente al main productivo; el código de aplicación es igual.
+- Consumidores: integración web y próximo release. El build conserva el SHA de
+  fuente250 y manifiesto `06724b36ad8d7393c4009b7d61c92318bc3f2c81b901aec76ced92cf4dbb4ed1`.
+  Main identifica la promoción Git; el manifiesto identifica el artefacto real.
+- La activación y comprobación pública pertenecen al integrador. Este cierre
+  no usa VM/Caddy/navegador, no cambia perfiles, secretos, SQL ni contratos HTTP,
+  y no declara por sí mismo el estado servido. Las notas siguientes conservan
+  sus fases anteriores. [Cortes](RELEASE_PUBLICATION_2026-11-29.md).
+
 ## 2026-11-29 — Candidata productiva de planes, pendiente de activación
 
 - Promueve las tarjetas Profesional/Profesional FE y la comparación a cinco

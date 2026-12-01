@@ -310,7 +310,7 @@ async function loginHint(query, explicitTenant) {
   const calls = [], exports = {}, field = { hidden: explicitTenant === undefined }, choices = [];
   const data = { email: 'owner@example.invalid', password: 'Synthetic-Password-Only-123', tenantId: explicitTenant ?? '' };
   const context = { exports, apiUrl: 'https://api.example.invalid', legalLink: new URLSearchParams(query),
-    customerContract: { reset() {} }, customerSupport: { reset() {} }, customerBilling: { reset() {} },
+    customerContract: { reset() {} }, customerSupport: { reset() {} }, customerBilling: { reset() {} }, trialPurchase: { reset() {} },
     loginForm: { querySelector: () => ({ disabled: false }) }, loginStatus: { textContent: '', dataset: {} },
     tenantField: field, tenantSelect: { replaceChildren: (...options) => choices.push(...options) },
     FormData: class { get(key) { return data[key] ?? null; } }, Option: class { constructor(label, value) { this.label = label; this.value = value; } },

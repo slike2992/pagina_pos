@@ -3,11 +3,12 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
+import { trialPurchaseFixture } from './trial-purchase-fixture.mjs';
 const source = await readFile(new URL('../src/lib/customer-support.ts', import.meta.url), 'utf8');
 const markup = await readFile(new URL('../src/components/CustomerSupport.astro', import.meta.url), 'utf8');
 const account = await readFile(new URL('../src/pages/cuenta.astro', import.meta.url), 'utf8');
 const compile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
-const modules = new Map(await Promise.all(['customer-support', 'account-plans', 'subscription-trial', 'subscription-upgrade', 'subscription-recovery', 'checkout-return', 'portal-return'].map(async name => [name, compile(await readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8'))])));
+const modules = new Map(await Promise.all(['customer-support', 'account-plans', 'subscription-trial', 'trial-purchase', 'subscription-upgrade', 'subscription-recovery', 'checkout-return', 'portal-return'].map(async name => [name, compile(await readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8'))])));
 const accountCode = compile(account.match(/<script>([\s\S]*?)<\/script>/)[1]);
 const id = n => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
 const scope = { tenantId: id(1), principalId: id(2) };
@@ -52,6 +53,7 @@ function browser(options = {}) {
       const call = { url, method: init.method ?? 'GET', ...plain(init) }; calls.push(call); const route = new URL(url).pathname;
       if (route === '/v1/auth/login') { logins++; tenant = { ...tenant, tenantId: logins === 1 ? id(1) : id(10), name: `Empresa ${logins}` }; return reply({ accessToken: `token-${logins}`, principal: { principalId: id(2), displayName: 'QA' }, tenant }); }
       if (route === '/v1/me/subscription') return reply(structuredClone(subscription));
+      if (route === '/v1/me/subscription/trial-purchase') return reply(trialPurchaseFixture(subscription));
       if (route === '/v1/me/tenants') return reply({ activeTenantId: tenant.tenantId, tenants: [tenant] });
       if (route === '/v1/public/plans') return reply({}, 503);
       if (route === '/v1/auth/pos-sso') return reply({ redirectUrl: 'https://pos.example.invalid/auth/sso?ticket=qa' });

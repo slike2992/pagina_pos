@@ -5,7 +5,37 @@ certificado gratuito Let's Encrypt. `www` redirige al dominio principal
 conservando ruta y consulta. https://staging.cripton.com.co conserva su perfil,
 datos de prueba y endpoints Sandbox; no se sustituyó por producción.
 
-## Corte publicado
+## Promoción Git de planes — PR4
+
+- [PR4](https://github.com/slike2992/pagina_pos/pull/4), integrado por squash
+  estándar en main `95d04f36ea7478498fbc41a661c1d8684c9ed701`, con ambos checks
+  `verify-production` y `verify-staging` aprobados, sin excepciones de protección.
+- Candidata/build fuente: `250ced85f81059910487559cdadd12be4e94e608`.
+  Árbol idéntico entre candidata y main:
+  `dc5f32b5c4bbea78f5c1f463a2c6fbb2a92b058f`.
+- Release preparado:
+  `/opt/cripton/web-production/releases/250ced85f81059910487559cdadd12be4e94e608`.
+  SHA256 de BUILD-MANIFEST:
+  `06724b36ad8d7393c4009b7d61c92318bc3f2c81b901aec76ced92cf4dbb4ed1`.
+- Cinco usuarios en Profesional y Profesional FE y en la comparación. Conserva
+  teléfono573124433217, precios, URLs, perfil y versiones legales productivas.
+  El build Ubuntu aprobó Astro check98 archivos,32 páginas y777/777 pruebas.
+
+La integración Git no activa el sitio. El integrador coordina y verifica la
+activación del artefacto preparado y su relación con el runtime SaaS. Este cierre
+Git no consulta ni modifica VM, Caddy o navegador y no certifica el tráfico
+servido. El squash cambia el SHA de integración; el manifiesto sigue identificando
+correctamente el commit fuente original. La publicación anterior se conserva abajo.
+
+Develop, `codex/pagina-pos-landing` y la rama fuente de PR4 reciben un merge de
+historia que conserva íntegros los commits originales y hace al nuevo main su
+ancestro. Sólo la documentación de cierre queda por delante de main. No se
+reescribe historia, no se sustituye desarrollo por archivos de producción y no
+se edita el checkout raíz con cambios ajenos de marca/marketing. Un checkout
+local anterior puede seguir atrasado deliberadamente; su remoto ya reconciliado
+no significa que sus cambios no publicados estén respaldados.
+
+## Corte publicado anterior — PR1
 
 - Build ejecutado: `6be508efcf53c30fa81d15fd3d4a8a284f2f06f2`, perfil productivo.
 - Manifiesto: `064d8e5ca52c3366bff5312d5eb888e82746186c44227379f551bab55d9459cc`.

@@ -7,8 +7,10 @@ import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { readAccountPlans, loadAccountPlans, selectAccountPlan, accountPlanLabel } from '../src/lib/account-plans.ts';
-import { readPendingPlanChange, readUpgradeCheckout } from '../src/lib/subscription-upgrade.ts';
+import { readPendingPlanChange, readUpgradeCheckout, paidPlanChangeWindow, paidPlanDate } from '../src/lib/subscription-upgrade.ts';
 import { readSubscriptionTrial, readTrialCheckout } from '../src/lib/subscription-trial.ts';
+import { readTrialPurchase, trialPurchaseOfferMatches } from '../src/lib/trial-purchase.ts';
+import { trialPurchaseFixture } from './trial-purchase-fixture.mjs';
 
 const codes = ['basic', 'professional', 'enterprise', 'basic-fe', 'professional-fe', 'enterprise-fe'];
 const published = () => ({ country: 'CO', currency: 'COP', plans: codes.map((code, index) => ({
@@ -73,10 +75,12 @@ const recoveryCode = compile(await readFile(new URL('../src/lib/subscription-rec
 const returnCode = compile(await readFile(new URL('../src/lib/checkout-return.ts', import.meta.url), 'utf8'));
 const upgradeCode = compile(await readFile(new URL('../src/lib/subscription-upgrade.ts', import.meta.url), 'utf8'));
 const trialCode = compile(await readFile(new URL('../src/lib/subscription-trial.ts', import.meta.url), 'utf8'));
+const trialPurchaseCode = compile(await readFile(new URL('../src/lib/trial-purchase.ts', import.meta.url), 'utf8'));
 const portalCode = compile(await readFile(new URL('../src/lib/portal-return.ts', import.meta.url), 'utf8'));
 
 function browser(options = {}) {
-  const elements = new Map(), calls = [], navigations = [], windowEvents = new Map();
+  const elements = new Map(), calls = [], navigations = [], windowEvents = new Map(), contractReviews = [];
+  let clock = options.now ?? Date.now();
   const get = selector => {
     if (!elements.has(selector)) elements.set(selector, element());
     return elements.get(selector);
@@ -99,7 +103,8 @@ function browser(options = {}) {
     currentPeriodStart: '2020-01-01T00:00:00Z', currentPeriodEnd: '2099-01-01T00:00:00Z', cancelAtPeriodEnd: false,
     ...(options.pendingChange !== undefined ? { pendingChange: options.pendingChange } : {}), ...options.subscription };
   let tenant;
-  const sandbox = { URL, URLSearchParams, Intl, Error, Date, console,
+  const sandbox = { URL, URLSearchParams, Intl, Error,
+    Date: class extends Date { constructor(...args) { super(...(args.length ? args : [clock])); } static now() { return clock; } }, console,
     document: { querySelector: get, createElement: element },
     window: { addEventListener: (event, listener) => windowEvents.set(event, listener), location: { href: 'https://web.example.invalid/cuenta', origin: 'https://web.example.invalid', search: '?targetPlanCode=basic', assign: url => navigations.push(url) } },
     sessionStorage: { setItem() { assert.fail('Upgrade must not persist hidden checkout data'); }, getItem() { return null; } },
@@ -112,6 +117,7 @@ function browser(options = {}) {
       if (route === '/v1/auth/login') { loginCount++; tenant = { tenantId: `tenant-${loginCount}`, tenantKey: `qa-${loginCount}`, name: `Empresa ${loginCount}`, role: options.role || 'owner', status: 'active' };
         return reply({ accessToken: `synthetic-${loginCount}`, principal: { displayName: 'QA' }, tenant }); }
       if (route === '/v1/me/subscription') return options.readSubscription ? options.readSubscription(call, model, loginCount) : reply(structuredClone(model));
+      if (route === '/v1/me/subscription/trial-purchase') return options.trialPurchase ? options.trialPurchase(call, model, loginCount) : reply(trialPurchaseFixture(model));
       if (route === '/v1/me/subscription/recovery') return options.recovery ? options.recovery(call,model) : assert.fail('Unexpected recovery offer');
       if (route === '/v1/me/tenants') return reply({ activeTenantId: tenant.tenantId, tenants: [tenant] });
       if (route === '/v1/public/plans') return options.catalog ? options.catalog(call, loginCount) : reply(published());
@@ -137,17 +143,19 @@ function browser(options = {}) {
   run(accountCode, name => {
     if (name === '../lib/customer-support') return { bindCustomerSupport: () => ({ reset() {}, refresh() {} }) };
     if (name === '../lib/customer-billing') return { bindCustomerBilling: () => ({ reset() {}, refresh() {} }) };
-    if (name === '../lib/customer-contract') return { bindCustomerContract: () => ({ reset() {}, refresh() {}, beforeCheckout: async () => true, canContinue: () => true, beforeOperation: async () => true, canOperate: () => true }) };
+    if (name === '../lib/customer-contract') return { bindCustomerContract: () => ({ reset() {}, refresh() {}, beforeCheckout: async () => true, canContinue: () => true, beforeOperation: async () => true, canOperate: () => true,
+      beforePlanChange: async review => { contractReviews.push(plain(review)); return true; } }) };
     if (name === '../lib/account-plans') return run(plansCode);
     if (name === '../lib/subscription-upgrade') return run(upgradeCode);
     if (name === '../lib/subscription-trial') return run(trialCode);
+    if (name === '../lib/trial-purchase') return run(trialPurchaseCode);
     if (name === '../lib/portal-return') return run(portalCode);
     if (name === '../lib/subscription-recovery') return recovery;
     if (name === '../scripts/client-idempotency') return { createIdempotencyKey: () => `key-${++key}` };
     if (name === '../lib/wompi-client') return { prepareWompiSession() { assert.fail('No provider calls allowed'); } };
     assert.fail(name);
   });
-  return { get, calls, navigations, model,
+  return { get, calls, navigations, model, contractReviews, setNow(value) { clock = value; },
     async restoreFromCheckout() { windowEvents.get('pageshow')?.({ persisted: true }); await flush(); },
     async login() { await get('#login-form').dispatch('submit'); await flush(); },
     async click(action) { await get(`[data-action='${action}']`).dispatch('click'); await flush(); },
@@ -155,6 +163,65 @@ function browser(options = {}) {
   };
 }
 const changes = h => h.calls.filter(call => new URL(call.url).pathname === '/v1/me/subscription/change');
+
+test('paid change eligibility opens exactly at period start and closes at period end without changing renewal policy', () => {
+  const start = '2030-01-02T01:00:00Z', end = '2030-02-02T01:00:00Z', at = Date.parse(start);
+  assert.equal(paidPlanChangeWindow(start, end, at - 1), 'not_started');
+  assert.equal(paidPlanChangeWindow(start, end, at), 'current');
+  assert.equal(paidPlanChangeWindow(start, end, at + 1), 'current');
+  assert.equal(paidPlanChangeWindow(start, end, Date.parse(end)), 'expired');
+  for (const [first, last] of [[null, end], ['invalid', end], [end, start], [start, start]])
+    assert.equal(paidPlanChangeWindow(first, last, at), 'invalid');
+  assert.match(paidPlanDate(start), /1 de enero de 2030.*20:00:00.*hora Colombia/);
+});
+
+for (const delta of [-1, 0, 1]) test(`paid period start boundary ${delta} blocks both review and programmatic confirm until eligible`, async () => {
+  const start = '2030-01-02T01:00:00Z';
+  const quote = { ...pendingFixture(), status: 'quoted', nextAction: 'review_contract' };
+  const h = browser({ now: Date.parse(start) + delta, subscription: { currentPeriodStart: start, currentPeriodEnd: '2030-02-02T01:00:00Z' },
+    change: () => reply({ ...quote, toPlan: { code: 'enterprise-fe', name: 'Empresarial FE' } }) });
+  await h.login(); h.get('#target-plan').value = 'enterprise-fe'; await h.get('#target-plan').dispatch('change');
+  assert.equal(h.get("[data-action='change-plan']").disabled, delta < 0);
+  await h.click('change-plan'); await h.confirm();
+  assert.equal(changes(h).length, delta < 0 ? 0 : 1); assert.equal(checkoutCalls(h).length, 0);
+  assert.equal(h.get("[data-action='cancel']").disabled, false);
+  assert.equal(h.get("[data-action='open-pos']").getAttribute('aria-disabled'), null);
+  if (delta < 0) assert.match(h.get("[data-field='plan-change-availability']").textContent, /1 de enero de 2030.*hora Colombia/);
+});
+
+test('same plan never offers an unnecessary review even through programmatic clicks', async () => {
+  const h = browser(); await h.login();
+  assert.equal(h.get('#target-plan').value, h.model.plan.code);
+  assert.equal(h.get("[data-action='change-plan']").disabled, true);
+  await h.click('change-plan'); await h.confirm();
+  assert.equal(changes(h).length, 0); assert.equal(h.contractReviews.length, 0);
+});
+
+test('refresh after paid start opens only plan changes; a new session cannot reuse the old pre-start review', async () => {
+  const start = '2030-01-02T01:00:00Z', h = browser({ now: Date.parse(start) - 1,
+    subscription: { currentPeriodStart: start, currentPeriodEnd: '2030-02-02T01:00:00Z' } });
+  await h.login(); assert.equal(h.get('#target-plan').disabled, true);
+  const access = browser({ now: Date.parse(start) - 1,
+    subscription: { currentPeriodStart: start, currentPeriodEnd: '2030-02-02T01:00:00Z' } });
+  await access.login(); await access.click('open-pos'); assert.equal(access.navigations.length, 1);
+  h.setNow(Date.parse(start)); await h.click('refresh-recovery');
+  assert.equal(h.get('#target-plan').disabled, false);
+  assert.equal(h.get("[data-field='plan-change-availability']").hidden, true);
+  h.get('#target-plan').value = 'enterprise-fe'; await h.get('#target-plan').dispatch('change'); await h.click('change-plan');
+  await h.click('logout'); await h.login(); await h.confirm(); assert.equal(changes(h).length, 0);
+});
+
+test('expired quoted downgrades can explicitly request a new contract quote; requires_review is read-only', async () => {
+  const expired = { ...pendingFixture(), changeType: 'downgrade', status: 'quoted', nextAction: 'requote',
+    quote: { amountMinor: 0, currency: 'COP', expiresAt: '2020-01-01T00:00:00Z' } };
+  const fresh = { ...expired, subscriptionChangeId: '66666666-6666-4666-8666-666666666666', nextAction: 'review_contract',
+    quote: { ...expired.quote, expiresAt: '2099-01-01T00:00:00Z' } };
+  const h = browser({ pendingChange: expired, change: () => reply(fresh) });
+  await h.login(); await h.click('change-plan'); await h.confirm();
+  assert.equal(changes(h).length, 1); assert.equal(checkoutCalls(h).length, 0); assert.equal(h.contractReviews.length, 1);
+  const blocked = browser({ pendingChange: { ...expired, status: 'requires_review', nextAction: 'review' } });
+  await blocked.login(); await blocked.click('change-plan'); await blocked.confirm(); assert.equal(changes(blocked).length, 0);
+});
 
 for (const available of [true,false]) test(`manual renewal without a saved source uses the server offer: ${available?'available':'not due'}`,async()=>{
   const h=browser({subscription:{autoRenew:false},recovery:(_call,model)=>reply({type:'recovery',
@@ -284,9 +351,9 @@ for (const nextAction of ['wait_for_payment', 'wait_for_activation', 'wait_for_p
   assert.equal(h.get("[data-action='open-pos']").getAttribute('aria-disabled'), null);
 });
 
-test('expired quote requires explicit review and server requote, then uses the returned change for checkout', async () => {
+test('expired quote requires explicit requote and reviews the returned exact change contract before any checkout', async () => {
   const expired = pendingFixture('requote'); expired.quote.expiresAt = '2020-01-01T00:00:00.000Z'; expired.orderStatus = 'expired';
-  const fresh = { ...pendingFixture(), subscriptionChangeId: '66666666-6666-4666-8666-666666666666', orderId: null, checkoutSessionId: null, orderStatus: null };
+  const fresh = { ...pendingFixture(), status: 'quoted', nextAction: 'review_contract', subscriptionChangeId: '66666666-6666-4666-8666-666666666666', orderId: null, checkoutSessionId: null, orderStatus: null };
   const h = browser({ planCode: 'basic', pendingChange: expired, change: () => reply(fresh), checkout: () => reply(upgradeCheckout()) });
   await h.login(); assert.equal(changes(h).length, 0); assert.equal(checkoutCalls(h).length, 0);
   h.get('#target-plan').value = 'enterprise';
@@ -295,8 +362,8 @@ test('expired quote requires explicit review and server requote, then uses the r
   await h.confirm();
   assert.equal(changes(h).length, 1); assert.deepEqual(JSON.parse(changes(h)[0].body), { targetPlanCode: 'basic-fe' });
   assert.ok(changes(h)[0].headers['idempotency-key']);
-  assert.deepEqual(JSON.parse(checkoutCalls(h)[0].body), { subscriptionChangeId: fresh.subscriptionChangeId });
-  assert.equal(h.navigations[0], upgradeCheckout().checkoutUrl);
+  assert.equal(checkoutCalls(h).length, 0); assert.equal(h.navigations.length, 0);
+  assert.equal(h.contractReviews.length, 1); assert.equal(h.contractReviews[0].change.subscriptionChangeId, fresh.subscriptionChangeId);
   assert.equal(h.get("[data-field='plan']").textContent, 'Publicado basic');
 });
 
@@ -396,11 +463,14 @@ test('requote double confirmation is single flight and a failed request retries 
   assert.equal(checkoutCalls(h).length, 0);
 });
 
-test('requested and quoted private changes are review-only and cannot enable checkout or requote', async () => {
+test('legacy review-only changes cannot enable checkout; only quoted changes may request an explicit requote', async () => {
   for (const status of ['requested', 'quoted']) {
     const pending = { ...pendingFixture('review'), status };
     assert.equal(readPendingPlanChange(pending).status, status);
     for (const nextAction of ['checkout', 'requote', 'wait_for_payment', 'wait_for_activation']) {
+      if (status === 'quoted' && nextAction === 'requote') {
+        assert.equal(readPendingPlanChange({ ...pending, nextAction }).nextAction, 'requote'); continue;
+      }
       assert.throws(() => readPendingPlanChange({ ...pending, nextAction }));
     }
     const h = browser({ pendingChange: pending }); await h.login();
@@ -410,15 +480,15 @@ test('requested and quoted private changes are review-only and cannot enable che
   }
 });
 
-test('server prorated quote 1989780 keeps 19.897,80 COP in payment status and pending caption', async () => {
-  const first = deferred(), change = pendingFixture(); change.quote.amountMinor = 1989780;
-  const h = browser({ planCode: 'basic', change: () => reply(change), checkout: () => first.promise });
+test('uncommitted prorated quote keeps 19.897,80 COP visible and never opens payment before its contract', async () => {
+  const change = { ...pendingFixture(), status: 'quoted', nextAction: 'review_contract' }; change.quote.amountMinor = 1989780;
+  const h = browser({ planCode: 'basic', change: () => reply(change) });
   await h.login(); h.get('#target-plan').value = 'basic-fe'; await h.click('change-plan');
   const confirming = h.confirm(); await flush();
-  assert.match(h.get('.account-status').textContent, /Prorrateo confirmado: 19\.897,80 COP/);
-  first.resolve(reply({ error: { message: 'Synthetic payment opening failure' } }, 503)); await confirming;
+  assert.match(h.get('.account-status').textContent, /Cargo proporcional cotizado: 19\.897,80 COP/);
+  await confirming;
   assert.match(h.get("[data-field='pending-plan-summary']").textContent, /Importe cotizado: 19\.897,80 COP/);
-  assert.equal(JSON.parse(checkoutCalls(h)[0].body).amountMinor, undefined, 'the UI sends no calculated amount');
+  assert.equal(checkoutCalls(h).length, 0); assert.equal(h.contractReviews.length, 1);
 });
 
 
@@ -546,7 +616,7 @@ test('trial explicit double click posts one server subscription ID and preserves
   const h = browser({ subscription:trialSubscription('expired'), trialCheckout:()=>hold.promise }); await h.login();
   const first = h.click('contract-trial'), second = h.click('contract-trial'); await flush();
   const calls=h.calls.filter(call=>call.url.endsWith('/trial-checkout'));
-  assert.equal(calls.length,1); assert.deepEqual(JSON.parse(calls[0].body),{subscriptionId:h.model.subscriptionId});
+  assert.equal(calls.length,1); assert.deepEqual(JSON.parse(calls[0].body),{subscriptionId:h.model.subscriptionId,purchaseRevision:0});
   assert.ok(calls[0].headers['idempotency-key']);
   hold.resolve(reply(receipt)); await Promise.all([first,second]);
   assert.deepEqual(h.navigations,[receipt.checkoutUrl]);
@@ -628,7 +698,7 @@ test('failed trial shows a direct safe self-service path and preserves the singl
   assert.equal(h.get("[data-action='trial-payment-result']").href,'/pago/resultado/?checkoutSessionId=55555555-5555-4555-8555-555555555555');
   await h.click('contract-trial');
   const request=h.calls.find(c=>c.url.endsWith('/trial-checkout'));
-  assert.deepEqual(JSON.parse(request.body),{subscriptionId:h.model.subscriptionId});
+  assert.deepEqual(JSON.parse(request.body),{subscriptionId:h.model.subscriptionId,purchaseRevision:0});
   assert.deepEqual(h.navigations,[trialReceipt().checkoutUrl]);
 });
 test('expired checkout can refresh and prepare a new key, while ambiguous live failures retain their key', async () => {
@@ -658,4 +728,214 @@ test('restoring Mi cuenta from the Wompi back cache refreshes state and unlocks 
   await h.click('contract-trial');assert.equal(h.navigations.length,2);
   const requests=h.calls.filter(c=>c.url.endsWith('/trial-checkout'));
   assert.notEqual(requests[0].headers['idempotency-key'],requests[1].headers['idempotency-key']);
+});
+
+const purchaseCalls = (h, method) => h.calls.filter(call => call.url.endsWith('/trial-purchase') && (!method || call.method === method));
+const chooseTrial = async (h, code) => { h.get('#trial-purchase-plan').value = code; await h.get('#trial-purchase-plan').dispatch('change'); };
+const purchaseContext = model => ({subscriptionId:model.subscriptionId, trialPlanCode:model.plan.code,
+  currency:model.price.currency, billingInterval:model.price.billingInterval});
+const resourceText = h => h.get("[data-field='trial-purchase-resources']").children.map(row=>row.textContent).join('\n');
+
+test('trial purchase parses a distinct target and effective Control resources without replacing the trial plan', () => {
+  const model = {subscriptionId:'11111111-1111-4111-8111-111111111111', plan:{code:'enterprise-fe',name:'Trial'}, price:{amountMinor:123451,currency:'COP',billingInterval:'annual'}};
+  const view=trialPurchaseFixture(model); view.choice={...view.choice,planCode:'basic',planName:'Destino',revision:8};
+  view.resources[0]={code:'users.max',used:20,limit:null,source:'override',fits:true};
+  assert.deepEqual(readTrialPurchase(view,purchaseContext(model)),view);
+  assert.equal(view.trialPlan.code,'enterprise-fe');
+  assert.equal(trialPurchaseOfferMatches(view.choice,view.choice),true);
+  for(const patch of [{planCode:'professional'},{priceId:'different'},{amountMinor:1},{currency:'USD'},{billingInterval:'monthly'}]) {
+    assert.equal(trialPurchaseOfferMatches({...view.choice,...patch},view.choice),false);
+  }
+});
+
+for(const mutate of [
+  v=>{v.subscriptionId='22222222-2222-4222-8222-222222222222';}, v=>{v.trialPlan.code='basic';},
+  v=>{v.choice.revision=-1;}, v=>{v.choice.revision=1.5;}, v=>{v.choice.revision=Number.MAX_SAFE_INTEGER+1;},
+  v=>{v.choice.planCode='invented';}, v=>{v.choice.priceId='not-an-id';}, v=>{v.choice.amountMinor=-1;},
+  v=>{v.choice.amountMinor=0;}, v=>{v.choice.revision=null;}, v=>{v.resources=[];}, v=>{v.resources.pop();},
+  v=>{v.resources[0].code='unknown.max';}, v=>{v.resources[0].used=11;v.resources[0].fits=true;},
+  v=>{v.resources[0].fits=false;}, v=>{v.resources[0].limit=null;v.resources[0].fits=false;},
+  v=>{v.converted=true;v.canCheckout=true;},
+  v=>{v.choice.currency='USD';}, v=>{v.choice.billingInterval='weekly';}, v=>{v.canSelect='true';},
+  v=>{v.canCheckout=null;}, v=>{v.blockingReason={};}, v=>{v.resources[0].used=-1;},
+  v=>{v.resources[0].limit=1.5;}, v=>{v.resources[0].source='client';}, v=>{v.resources[0].fits='true';},
+  v=>{v.resources[1]={...v.resources[0]};}, v=>{delete v.currentOrder;}, v=>{v.converted='false';},
+  v=>{v.currentOrder={orderId:'bad',reference:'QA',status:'pending',expiresAt:'bad'};},
+]) test(`trial purchase rejects malformed or foreign view: ${mutate.toString()}`, () => {
+  const model={subscriptionId:'11111111-1111-4111-8111-111111111111',plan:{code:'professional-fe',name:'Trial'},price:{amountMinor:123451,currency:'COP',billingInterval:'monthly'}};
+  const view=trialPurchaseFixture(model);mutate(view);assert.throws(()=>readTrialPurchase(view,purchaseContext(model)));
+});
+
+for(const [from,to] of [['basic','enterprise-fe'],['enterprise-fe','basic']]) test(`trial choice ${from} to ${to} is explicit, revisioned and preserves trial data and dates`, async()=>{
+  let server;
+  const h=browser({planCode:from,subscription:trialSubscription(),trialPurchase:(call,model)=>{
+    server??=trialPurchaseFixture(model);
+    if(call.method==='PUT') {const body=JSON.parse(call.body);assert.deepEqual(body,{targetPlanCode:to,expectedRevision:0});
+      server={...server,choice:{...server.choice,revision:1,planCode:to,planName:'Destino servidor',amountMinor:7890017}};}
+    return reply(server);
+  }});
+  await h.login();const plan=h.get("[data-field='plan']").textContent,dates=plain(h.model.trial);
+  await chooseTrial(h,to);assert.equal(purchaseCalls(h,'PUT').length,0);assert.equal(h.get("[data-action='contract-trial']").disabled,true);
+  await h.click('choose-trial-plan');assert.equal(purchaseCalls(h,'PUT').length,1);
+  const put=purchaseCalls(h,'PUT')[0];assert.ok(put.headers['idempotency-key']);assert.equal(put.headers.authorization,'Bearer synthetic-1');
+  assert.equal(put.credentials,'omit');assert.equal(put.cache,'no-store');assert.equal(put.redirect,'error');
+  assert.equal(h.model.plan.code,from);assert.deepEqual(h.model.trial,dates);assert.equal(h.get("[data-field='plan']").textContent,plan);
+  assert.equal(h.get('#trial-purchase-plan').value,to);assert.match(h.get("[data-field='trial-purchase-choice']").textContent,/Destino servidor.*sin prorrateo/);
+  assert.equal(h.calls.some(call=>/subscription\/change|trial-checkout/.test(call.url)),false);
+});
+
+test('login restores the server purchase choice instead of substituting the trial plan or URL plan',async()=>{
+  const h=browser({planCode:'enterprise-fe',subscription:trialSubscription(),trialPurchase:(_call,model)=>{
+    const v=trialPurchaseFixture(model);v.choice={...v.choice,planCode:'basic',planName:'Compra guardada',revision:3};return reply(v);
+  }});await h.login();assert.equal(h.get('#trial-purchase-plan').value,'basic');
+  assert.equal(h.model.plan.code,'enterprise-fe');assert.equal(purchaseCalls(h,'PUT').length,0);
+});
+
+test('Control refresh rechecks resource overrides and server checkout permission without choosing or deleting data',async()=>{
+  let allowed=false;
+  const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>{
+    const v=trialPurchaseFixture(model,{canCheckout:allowed,blockingReason:allowed?null:'users_capacity'});
+    v.resources[0]={code:'users.max',used:5,limit:allowed?8:1,source:allowed?'override':'plan',fits:allowed};return reply(v);
+  }});await h.login();assert.equal(h.get("[data-action='contract-trial']").disabled,true);assert.match(resourceText(h),/uso supera/);
+  assert.equal(h.get('#trial-purchase-plan').disabled,false);await chooseTrial(h,'basic');
+  assert.equal(h.get("[data-action='choose-trial-plan']").disabled,false);await chooseTrial(h,'professional-fe');
+  await h.click('contract-trial');assert.equal(h.calls.some(c=>c.url.endsWith('/trial-checkout')),false);
+  allowed=true;await h.click('refresh-trial-purchase');assert.equal(h.get("[data-action='contract-trial']").disabled,false);
+  assert.match(resourceText(h),/excepción de Control/);assert.equal(purchaseCalls(h,'PUT').length,0);assert.equal(h.calls.some(c=>c.method==='DELETE'),false);
+});
+
+for(const status of ['pending','unresolved','approved']) test(`a ${status} order obeys server flags even if the old link date is past`,async()=>{
+  const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{
+    canSelect:false,canCheckout:false,blockingReason:'payment_unresolved',currentOrder:{orderId:'33333333-3333-4333-8333-333333333333',reference:'QA-ORDER',status,expiresAt:'2000-01-01T00:00:00Z'},
+  }))});await h.login();await chooseTrial(h,'basic');await h.click('choose-trial-plan');await h.click('contract-trial');
+  assert.equal(purchaseCalls(h,'PUT').length,0);assert.equal(h.calls.some(c=>c.url.endsWith('/trial-checkout')),false);
+  assert.match(h.get("[data-field='trial-purchase-order']").textContent,/QA-ORDER/);
+});
+
+test('trial purchase order states are Spanish and unknown states never leak their raw codes or change server permissions',async()=>{
+  for(const [status,label] of [['draft','En preparación'],['pending','Pendiente'],['pending_payment','Pago pendiente'],
+    ['paid','Pago confirmado'],['approved','Pago confirmado'],['fulfilled','Orden completada'],['declined','Pago rechazado'],
+    ['expired','Orden vencida'],['cancelled','Pago cancelado'],['refunded','Pago reembolsado'],
+    ['partially_refunded','Pago reembolsado parcialmente'],['future_order_status','Estado por confirmar'],['constructor','Estado por confirmar']]) {
+    const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{
+      canSelect:false,canCheckout:true,currentOrder:{orderId:trialReceipt().orderId,reference:'QA-ORDER',status,expiresAt:'2026-12-01T18:01:34.683Z'},
+    }))});await h.login();
+    assert.equal(h.get("[data-field='trial-purchase-order']").textContent,
+      `Orden QA-ORDER: ${label}. Vencimiento 2026-12-01 13:01:34 (hora Colombia). No se cancela al elegir otro plan; el servidor decide cuándo es seguro cambiar.`);
+    assert.equal(h.get('#trial-purchase-plan').disabled,true);
+    assert.equal(h.get("[data-action='contract-trial']").disabled,false);
+    assert.equal(purchaseCalls(h,'PUT').length,0);assert.equal(h.navigations.length,0);
+  }
+});
+
+test('trial purchase expiration uses Colombia time across midnight and ISO offsets without rewriting trial dates',async()=>{
+  for(const expiresAt of ['2026-12-01T01:01:34.683Z','2026-12-01T03:01:34.683+02:00']) {
+    const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{
+      currentOrder:{orderId:trialReceipt().orderId,reference:'QA-DATE',status:'pending_payment',expiresAt},
+    }))});const dates=plain(h.model.trial);await h.login();
+    const displayed=h.get("[data-field='trial-purchase-order']").textContent;
+    assert.match(displayed,/Vencimiento 2026-11-30 20:01:34 \(hora Colombia\)\./);
+    assert.doesNotMatch(displayed,/T\d\d:\d\d|\.683|pending_payment/);
+    assert.deepEqual(h.model.trial,dates);
+  }
+});
+
+test('trial purchase composes server reasons with one sentence boundary and retains existing punctuation',async()=>{
+  for(const [reason,sentence] of [['Hay un enlace vigente','Hay un enlace vigente.'],['Hay un enlace vigente.','Hay un enlace vigente.'],
+    ['  Hay un enlace vigente.  ','Hay un enlace vigente.'],['Consulta su estado!','Consulta su estado!'],['¿Hay un pago pendiente?','¿Hay un pago pendiente?']]) {
+    for(const canCheckout of [true,false]) {
+      const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{
+        canSelect:false,canCheckout,blockingReason:reason,
+      }))});await h.login();
+      assert.equal(h.get("[data-field='trial-purchase-blocking']").textContent,canCheckout
+        ? `No puedes cambiar la elección en este momento: ${sentence} Puedes continuar el pago vigente.`
+        : `Motivo indicado por el servidor: ${sentence}`);
+      assert.equal(h.get("[data-action='contract-trial']").disabled,!canCheckout);
+    }
+  }
+});
+
+test('uncertain PUT is never replayed and an explicit verified retry retains the exact payload and key',async()=>{
+  let saves=0;
+  const h=browser({subscription:trialSubscription(),trialPurchase:(call,model)=>{
+    const v=trialPurchaseFixture(model);if(call.method==='PUT') {if(++saves===1)throw Error('private network text');v.choice={...v.choice,revision:1,planCode:'basic'};}return reply(v);
+  }});await h.login();await chooseTrial(h,'basic');await h.click('choose-trial-plan');
+  assert.equal(saves,1);assert.match(h.get("[data-field='trial-purchase-status']").textContent,/No pudimos confirmar/);
+  await h.click('contract-trial');assert.equal(h.calls.some(c=>c.url.endsWith('/trial-checkout')),false);
+  await h.click('refresh-trial-purchase');await h.click('choose-trial-plan');
+  const puts=purchaseCalls(h,'PUT');assert.equal(puts.length,2);assert.equal(puts[0].body,puts[1].body);assert.equal(puts[0].headers['idempotency-key'],puts[1].headers['idempotency-key']);
+});
+
+test('PUT conflict shows the backend message and cannot continue with a stale choice',async()=>{
+  const h=browser({subscription:trialSubscription(),trialPurchase:(call,model)=>call.method==='PUT'?reply({message:'Capacidad insuficiente; revisa la excepción en Control.'},409):reply(trialPurchaseFixture(model))});
+  await h.login();await chooseTrial(h,'basic');await h.click('choose-trial-plan');assert.match(h.get("[data-field='trial-purchase-status']").textContent,/Capacidad insuficiente/);
+  await h.click('contract-trial');assert.equal(h.calls.some(c=>c.url.endsWith('/trial-checkout')),false);assert.equal(h.model.plan.code,'professional-fe');
+});
+
+test('deferred choice PUT excludes duplicates and refresh, and preserves a draft edited before its reply',async()=>{
+  const hold=deferred();let model;
+  const h=browser({subscription:trialSubscription(),trialPurchase:(call,value)=>{model=value;return call.method==='PUT'?hold.promise:reply(trialPurchaseFixture(value));}});
+  await h.login();await chooseTrial(h,'basic');const saving=h.click('choose-trial-plan');await flush();
+  await h.click('choose-trial-plan');await h.click('refresh-recovery');assert.equal(purchaseCalls(h,'PUT').length,1);
+  assert.equal(h.calls.filter(c=>new URL(c.url).pathname==='/v1/me/subscription').length,1);
+  await chooseTrial(h,'enterprise');const v=trialPurchaseFixture(model);v.choice={...v.choice,planCode:'basic',revision:1};hold.resolve(reply(v));await saving;
+  assert.equal(h.get('#trial-purchase-plan').value,'enterprise');assert.equal(h.get("[data-action='contract-trial']").disabled,true);
+});
+
+for(const phase of ['GET','PUT']) test(`late ${phase} choice response/401 cannot replace or sign out a later membership`,async()=>{
+  const hold=deferred();let first=true;
+  const options={subscription:trialSubscription(),trialPurchase:(call,model,login)=>{
+    if(login===1 && call.method===phase && first){first=false;return hold.promise;}return reply(trialPurchaseFixture(model));
+  }};const h=browser(options);await h.login();let pending;
+  if(phase==='PUT'){await chooseTrial(h,'basic');pending=h.click('choose-trial-plan');await flush();}
+  options.role='member';await h.login();hold.resolve(reply({},401));await pending;await flush();
+  assert.equal(h.get('.account-panel').hidden,false);assert.equal(h.get("[data-section='trial-purchase']").hidden,true);
+  assert.equal(h.get("[data-field='principal-name']").textContent,'QA · member');
+});
+
+test('checkout amount must equal the full server-selected price, without client proration',()=>{
+  assert.doesNotThrow(()=>readTrialCheckout(trialReceipt(),'https://web.example.invalid',{amountMinor:123451,currency:'COP'}));
+  assert.throws(()=>readTrialCheckout(trialReceipt(),'https://web.example.invalid',{amountMinor:1,currency:'COP'}));
+});
+
+test('an existing checkout remains available when the server permits paying but forbids selecting another plan',async()=>{
+  const h=browser({subscription:{...trialSubscription(),trial:{...trial(),payment:payment('pending')}},trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{
+    canSelect:false,canCheckout:true,blockingReason:'live_checkout',currentOrder:{orderId:trialReceipt().orderId,reference:'QA-LIVE',status:'pending',expiresAt:'2099-01-01T00:00:00Z'},
+  })),trialCheckout:()=>reply(trialReceipt())});
+  await h.login();assert.equal(h.get('#trial-purchase-plan').disabled,true);assert.equal(h.get("[data-action='contract-trial']").disabled,false);
+  assert.match(h.get("[data-field='trial-purchase-blocking']").textContent,/Puedes continuar el pago vigente/);
+  await h.click('contract-trial');assert.equal(h.navigations.length,1);assert.equal(purchaseCalls(h,'PUT').length,0);
+});
+
+test('a converted purchase cannot select or pay while the account subscription awaits its next refresh',async()=>{
+  const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{converted:true,canSelect:true,canCheckout:false}))});
+  await h.login();await chooseTrial(h,'basic');await h.click('choose-trial-plan');await h.click('contract-trial');
+  assert.equal(purchaseCalls(h,'PUT').length,0);assert.equal(h.navigations.length,0);assert.match(h.get("[data-field='trial-purchase-status']").textContent,/confirmó la conversión/);
+});
+
+for(const phase of ['GET','PUT']) test(`a delayed successful ${phase} JSON body cannot show another membership's choice`,async()=>{
+  const hold=deferred();let waiting=false;
+  const options={subscription:trialSubscription(),trialPurchase:(call,model,login)=>{
+    if(login===1 && call.method===phase) {waiting=true;return {ok:true,status:200,json:()=>hold.promise};}return reply(trialPurchaseFixture(model));
+  }};const h=browser(options);await h.login();let pending;
+  if(phase==='PUT'){await chooseTrial(h,'basic');pending=h.click('choose-trial-plan');await flush();}
+  assert.equal(waiting,true);options.role='member';await h.login();
+  hold.resolve({private:'response from another membership'});await pending;await flush();
+  assert.equal(h.get('.account-panel').hidden,false);assert.equal(h.get("[data-section='trial-purchase']").hidden,true);
+  assert.equal(h.get("[data-field='trial-purchase-status']").textContent,'');
+});
+
+for(const phase of ['GET','PUT']) test(`current ${phase} purchase 401 clears the account without reading or replaying its body`,async()=>{
+  const h=browser({subscription:trialSubscription(),trialPurchase:(call,model)=>call.method===phase
+    ? {ok:false,status:401,json(){assert.fail('401 JSON must not be read');}} : reply(trialPurchaseFixture(model))});
+  await h.login();if(phase==='PUT'){await chooseTrial(h,'basic');await h.click('choose-trial-plan');}
+  assert.equal(h.get('.account-panel').hidden,true);assert.equal(h.get('#login-form').hidden,false);
+  assert.equal(h.get("[data-section='trial-purchase']").hidden,true);assert.equal(h.navigations.length,0);
+});
+
+test('returning from POS through back cache refreshes the choice before another explicit trial purchase',async()=>{
+  const h=browser({subscription:trialSubscription(),trialCheckout:()=>reply(trialReceipt())});await h.login();await h.click('open-pos');
+  await h.click('contract-trial');assert.equal(h.calls.some(c=>c.url.endsWith('/trial-checkout')),false);
+  await h.restoreFromCheckout();await h.click('contract-trial');
+  assert.equal(h.calls.filter(c=>c.url.endsWith('/trial-checkout')).length,1);assert.equal(purchaseCalls(h,'GET').length,2);
 });
