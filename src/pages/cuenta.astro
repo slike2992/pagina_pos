@@ -797,6 +797,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       const subscription = currentSubscription;
       const generation = recoveryGeneration;
       const offer = recoveryOffer;
+      // A declined renewal already has a server-owned order and its own
+      // contractual checks. Do not replace its accepted destination contract
+      // with a newly generated first-purchase offer. The POST remains decisive.
+      const rejectedRenewal = Boolean(subscription?.renewalIssue && offer.orderId);
       const ownsRequest = () => token === accessToken && login === accountLogin && subscription === currentSubscription
         && generation === recoveryGeneration;
       const isCurrent = () => ownsRequest() && offer === recoveryOffer;
@@ -809,7 +813,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       recoveryStatus.textContent = "Preparando el checkout de este período…";
       recoveryStatus.dataset.state = "";
       try {
-        if (!afterAcceptance) {
+        if (!afterAcceptance && !rejectedRenewal) {
           const continuation = async () => { if (isCurrent()) await prepareRecoveryCheckout(true); };
           contractCheckoutContinuation = continuation;
           if (!await customerContract.beforeCheckout()) {
@@ -818,7 +822,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           }
           if (contractCheckoutContinuation === continuation) contractCheckoutContinuation = null;
         }
-        if (!isCurrent() || !customerContract.canContinue()) return;
+        if (!isCurrent() || (!rejectedRenewal && !customerContract.canContinue())) return;
         const input = { type: "recovery", subscriptionId: offer.subscriptionId, expectedPeriodStart: offer.periodStart };
         const response = await fetch(`${apiUrl}/v1/me/billing/checkout-sessions`, {
           method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "idempotency-key": key },

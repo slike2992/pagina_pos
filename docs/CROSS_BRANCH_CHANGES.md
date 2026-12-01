@@ -1,5 +1,18 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-30 — Recuperar el rechazo sin otro contrato inicial
+
+- Cuando GET de suscripción y recuperación coinciden en una renovación
+  rechazada con orden existente, Mi cuenta solicita su checkout al servidor
+  sin reconstruir una oferta inicial. API compatible vuelve a validar contrato
+  de destino, período, rechazo y cupos; un rechazo HTTP no habilita ningún pago.
+  Se conservan las comprobaciones de referencia, período, importe, URL e
+  idempotencia. Las compras/renovaciones ordinarias mantienen su formulario.
+- Consumidores: Mi cuenta y el arreglo SaaS74a75656238f. Sin esquema nuevo,
+  aceptación automática, migración, acceso o débito adicional. Regresiones del
+  controlador real cubren éxito, denegación del servidor, referencias/períodos/
+  importes ajenos y contratación ordinaria. Evidencia Codex se registra aparte.
+
 ## 2026-11-30 — Recuperación coherente al aceptar una bajada
 
 - Aceptar el contrato programado invalida inmediatamente la cotización y los
