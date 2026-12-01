@@ -65,6 +65,7 @@ function browser(options = {}) {
       const route = new URL(url).pathname;
       if (route === '/v1/auth/login') { loginCount++; tenant = { ...tenant, tenantId: `tenant-${loginCount}`, name: `Empresa ${loginCount}` }; return reply({ accessToken: `token-${loginCount}`, principal: { displayName: 'QA' }, tenant }); }
       if (route === '/v1/me/subscription') return options.readSubscription ? options.readSubscription(call, subscription) : reply(structuredClone(subscription));
+      if (route === '/v1/me/subscription/recovery' && options.recovery) return options.recovery(call);
       if (route === '/v1/me/tenants') return reply({ activeTenantId: tenant.tenantId, tenants: [tenant] });
       if (route === '/v1/public/plans') return options.catalog ? options.catalog(call) : reply({}, 503);
       if (route === '/v1/auth/pos-sso') return reply({ redirectUrl: 'https://pos.example.invalid/auth/sso?ticket=qa' });
@@ -226,8 +227,13 @@ test('a paid acceptance response for another change cannot trigger payment or sc
   assert.equal(h.acceptedChanges.length, 0); assert.equal(h.continued, 0);
 });
 
-for (const type of ['upgrade', 'downgrade', 'upgrade-retry', 'upgrade-refresh']) test(`actual account paid flow ${type} commits only after the existing form acceptance`, async () => {
-  const review = paidReview(type === 'downgrade' ? 'downgrade' : 'upgrade'); let attempts = 0;
+for (const type of ['upgrade', 'downgrade', 'upgrade-retry', 'upgrade-refresh', 'downgrade-recovery-refresh',
+  'downgrade-recovery-late', 'downgrade-recovery-unavailable', 'downgrade-recovery-late-401']) test(`actual account paid flow ${type} commits only after the existing form acceptance`, async () => {
+  const review = paidReview(type.startsWith('downgrade') ? 'downgrade' : 'upgrade'); let attempts = 0, recoveryReads = 0;
+  const recovering = type.includes('-recovery-'), late = type.includes('-late'), held = Promise.withResolvers();
+  const previousOffer = { type: 'recovery', subscriptionId: id(1), status: 'available', blockReason: null,
+    periodStart: review.currentPeriodEnd, periodEnd: '2030-02-15T00:00:00.000Z', amountMinor: 7990000, currency: 'COP',
+    needsFurtherRecovery: false, orderId: null, checkoutSessionId: null, expiresAt: null };
   const catalogue = () => ({ country: 'CO', currency: 'COP', plans: ['basic', 'professional', 'enterprise', 'basic-fe', 'professional-fe', 'enterprise-fe'].map(code => ({
     code, name: code === 'basic' ? 'Básico' : code === 'professional' ? 'Profesional' : code,
     monthly: { amountMinor: code === 'basic' ? 4990000 : 7990000, currency: 'COP' },
@@ -236,11 +242,19 @@ for (const type of ['upgrade', 'downgrade', 'upgrade-retry', 'upgrade-refresh'])
   const h = browser({ account: true, now: paidNow,
     subscription: { status: 'active', trial: null, plan: { code: review.fromPlanCode, name: review.fromPlanCode },
       price: { amountMinor: 4990000, currency: 'COP', billingInterval: 'monthly' },
-      currentPeriodStart: review.currentPeriodStart, currentPeriodEnd: review.currentPeriodEnd },
+      currentPeriodStart: review.currentPeriodStart, currentPeriodEnd: review.currentPeriodEnd,
+      ...(recovering ? { autoRenew: false } : {}) },
+    recovery: () => ++recoveryReads === 1 ? late ? held.promise : reply(previousOffer)
+      : type === 'downgrade-recovery-unavailable' ? reply({}, 503)
+        : reply({ ...previousOffer, amountMinor: 4990000, status: 'blocked', blockReason: 'plan_change_pending' }),
     catalog: () => reply(catalogue()), planChange: () => reply(review.change),
     changeContract: c => reply(c.method === 'POST' ? { ...acceptance(), change: paidAcceptedChange(review) } : paidRequirement(review)),
     changeCheckout: () => ++attempts === 1 && type === 'upgrade-retry' ? reply({}, 503) : reply(checkout()) });
   await h.login(); h.get('#target-plan').value = review.change.toPlan.code; await h.get('#target-plan').dispatch('change');
+  if (recovering && !late) {
+    assert.equal(h.get('[data-recovery-summary]').hidden, false);
+    assert.match(h.get("[data-field='recovery-amount']").textContent, /79\.900/);
+  }
   await h.click('change-plan'); await h.get('#confirm-plan-change').dispatch('click'); await flush();
   assert.equal(h.get('[data-contract-dialog]').open, true); assert.equal(paidContractCalls(h, 'POST').length, 0);
   assert.equal(h.calls.filter(c => new URL(c.url).pathname.endsWith('/checkout-sessions')).length, 0);
@@ -252,9 +266,22 @@ for (const type of ['upgrade', 'downgrade', 'upgrade-retry', 'upgrade-refresh'])
   }
   await h.submit();
   assert.equal(paidContractCalls(h, 'POST').length, 1);
-  if (type === 'downgrade') {
+  if (type.startsWith('downgrade')) {
     assert.equal(attempts, 0); assert.equal(h.navigations.length, 0);
     assert.match(h.get('.account-status').textContent, /programado.*hora Colombia.*No se cobra ahora/);
+    if (recovering) {
+      assert.equal(h.get('[data-recovery-summary]').hidden, true, 'Do not display the earlier plan quote after acceptance.');
+      assert.equal(h.get("[data-action='prepare-recovery']").disabled, true);
+      if (late) {
+        held.resolve(type.endsWith('-401') ? reply({}, 401) : reply(previousOffer));
+        await flush(); await flush();
+        assert.equal(recoveryReads, 2, 'A stale read is discarded and the accepted change is queried automatically.');
+      }
+      assert.equal(h.get('[data-recovery-summary]').hidden, true);
+      assert.equal(h.get("[data-action='prepare-recovery']").disabled, true);
+      assert.equal(h.calls.filter(c => new URL(c.url).pathname.endsWith('/checkout-sessions')).length, 0);
+      assert.equal(h.calls.filter(c => new URL(c.url).pathname === '/v1/auth/login').length, 1);
+    }
   } else {
     if (type === 'upgrade-retry') {
       assert.equal(h.navigations.length, 0); await h.click('change-plan');

@@ -1,5 +1,20 @@
 # Cambios transversales de la web comercial
 
+## 2026-11-30 — Recuperación coherente al aceptar una bajada
+
+- Aceptar el contrato programado invalida inmediatamente la cotización y los
+  enlaces de recuperación del plan anterior. La oferta se vuelve a consultar
+  automáticamente; nunca se presenta la tarifa anterior como pago del destino.
+- Una lectura anterior al contrato, incluso tardía o401, no puede restaurar
+  importes ni cerrar una sesión vigente. Se espera a que termine la operación
+  propia y se consume una sola actualización pendiente, sin iniciar otro POST
+  de checkout ni generar una segunda aceptación.
+- Consumidores: Mi cuenta y el contrato existente GET de recuperación. No se
+  añaden endpoints, permisos, datos almacenados, condiciones ni cobros. Las
+  cuatro regresiones nuevas ejecutan el controlador real con oferta previa,
+  respuesta tardía, fallo y401. La publicación y el recorrido Codex se acreditan
+  después de validar API/worker y ambos perfiles de build.
+
 ## 2026-11-30 — Consentimiento de tarjeta según el contrato programado (staging)
 
 - Nueva rama desde origin/develop56a0bdc, revisado y avanzado por fast-forward;

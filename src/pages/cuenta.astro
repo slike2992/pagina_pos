@@ -264,6 +264,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     let recoverySnapshot = "";
     let recoveryBusy = false;
     let recoveryGeneration = 0;
+    let recoveryPlanRevision = 0;
+    let recoveryPlanRefreshQueued = false;
     let contractCheckoutContinuation: (() => Promise<void>) | null = null;
     let posBusy = false;
     let renewalBusy = false;
@@ -304,6 +306,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         if (!canReviewPaidPlanChange() || pendingChange?.subscriptionChangeId !== change.subscriptionChangeId) return;
         pendingChange = change;
         if (change.nextAction === "wait_for_period_end") {
+          refreshRecoveryAfterPlanChange();
           invalidateSourceConsent();
           void loadSourceConsent();
           void preparePaymentSource();
@@ -637,6 +640,21 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       recoveryResult.hidden = true;
       recoveryResult.removeAttribute("href");
     };
+    const drainRecoveryPlanRefresh = () => {
+      if (!recoveryPlanRefreshQueued || recoveryBusy || !canQueryRecovery()) return;
+      recoveryPlanRefreshQueued = false;
+      void loadRecoveryOffer();
+    };
+    const refreshRecoveryAfterPlanChange = () => {
+      recoveryPlanRevision++;
+      recoveryPlanRefreshQueued = true;
+      recoveryOffer = null;
+      clearRecoveryLinks();
+      recoverySummary.hidden = true;
+      recoveryPrepare.disabled = true;
+      recoveryStatus.textContent = "Actualizando el período según el cambio aceptado…";
+      drainRecoveryPlanRefresh();
+    };
     const stopOnUnauthorized = (response: Response, isCurrent: () => boolean) => {
       if (response.status !== 401) return false;
       if (isCurrent()) resetAccount("La sesión no es válida o expiró. Vuelve a iniciar sesión.");
@@ -647,8 +665,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       if (refreshSubscription && (renewalBusy || posBusy || paymentSourceBusy || planBusy || trialPurchaseBusy)) return;
       const token = accessToken;
       const generation = ++recoveryGeneration;
+      const planRevision = recoveryPlanRevision;
       contractCheckoutContinuation = null;
-      const isCurrent = () => token === accessToken && generation === recoveryGeneration;
+      const ownsRequest = () => token === accessToken && generation === recoveryGeneration;
+      const isCurrent = () => ownsRequest() && planRevision === recoveryPlanRevision;
       recoveryBusy = true;
       const sourceControls = [paymentSourceButton, termsAcceptance, personalDataAcceptance, recurringAcceptance];
       const sourceDisabled = sourceControls.map(control => control.disabled);
@@ -754,7 +774,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           accountStatus.dataset.state = "error";
         }
       } finally {
-        if (isCurrent()) {
+        if (ownsRequest()) {
           recoveryBusy = false;
           subscriptionRefreshing = false;
           if (refreshSubscription) {
@@ -765,6 +785,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           if (refreshSubscription) sourceControls.forEach((control, index) => { control.disabled = sourceDisabled[index]; });
           renderAccountActions();
           recoveryRefresh.setAttribute("aria-busy", "false");
+          drainRecoveryPlanRefresh();
         }
       }
     };
@@ -776,8 +797,9 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       const subscription = currentSubscription;
       const generation = recoveryGeneration;
       const offer = recoveryOffer;
-      const isCurrent = () => token === accessToken && login === accountLogin && subscription === currentSubscription
-        && generation === recoveryGeneration && offer === recoveryOffer;
+      const ownsRequest = () => token === accessToken && login === accountLogin && subscription === currentSubscription
+        && generation === recoveryGeneration;
+      const isCurrent = () => ownsRequest() && offer === recoveryOffer;
       if (afterAcceptance && !customerContract.canContinue()) return;
       if (!recoveryKey) recoveryKey = createIdempotencyKey();
       const key = recoveryKey;
@@ -830,10 +852,11 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         recoveryStatus.dataset.state = "error";
         recoveryPrepare.disabled = false;
       } finally {
-        if (isCurrent()) {
+        if (ownsRequest()) {
           recoveryBusy = false;
-          recoveryPrepare.disabled = Boolean(recoveryCheckout);
+          recoveryPrepare.disabled = Boolean(recoveryCheckout) || !recoveryOffer;
           renderAccountActions();
+          drainRecoveryPlanRefresh();
         }
       }
     };
@@ -1454,6 +1477,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       accessToken = "";
       accountLogin = null;
       recoveryGeneration++;
+      recoveryPlanRevision++;
+      recoveryPlanRefreshQueued = false;
       recoveryBusy = false;
       subscriptionRefreshing = false;
       planBusy = false;
