@@ -1,5 +1,17 @@
 # Cripton — web comercial y portal de acceso
 
+Consentimiento de nueva tarjeta con cambio programado (staging, 30/nov): Mi
+cuenta consulta sólo por GET el contrato ya aceptado del mismo cambio y valida
+su suscripción, origen, destino y fechas con el lector contractual existente.
+La casilla muestra la tarifa completa congelada, periodicidad y fecha efectiva
+Colombia; no usa el catálogo ni el ajuste0 del downgrade. No vuelve a aceptar
+el contrato. Cambiar condiciones o sesión limpia las casillas e invalida el
+widget anterior. Una consulta fallida o ajena bloquea sólo un registro nuevo;
+la fuente guardada, POS, cancelación y recuperación conservan sus flujos.
+El POST de fuente mantiene su consentimiento genérico y el mismo esquema.
+Las regresiones usan contratos sintéticos de49900/59900, respuestas tardías,
+fallos y cambio de scope con el mismo token; no registran tarjetas reales.
+
 Cambios de planes ya pagados, preparados sólo para staging (30/nov): Mi cuenta
 bloquea su revisión y confirmación hasta el inicio real del período pagado y
 muestra esa fecha con hora Colombia. POS y renovación conservan su política.

@@ -145,6 +145,18 @@ export function createContractAcceptance(contract: CustomerContract, data: FormD
     declarations: Object.fromEntries(contractDeclarations.map(key => [key, true])) };
 }
 
+// Read-only projection for NEW card consent. An accepted scheduled contract is
+// still readable after quote expiry; never call beforePlanChange or accept it.
+export function readScheduledRenewalConsent(value: unknown, subscriptionId: string, review: PlanChangeReview) {
+  if (review.change.status !== "scheduled" || review.change.nextAction !== "wait_for_period_end" || review.change.changeType !== "downgrade") throw invalid();
+  const contract = readCustomerContract(value, subscriptionId, review);
+  if (!contract.accepted || !contract.contractId || !contract.offer || contract.offer.periodRule !== "paid_plan_change" || !contract.offer.change) throw invalid();
+  const offer = contract.offer;
+  return { contractId: contract.contractId, offerSha256: contract.offerSha256!, priceId: offer.priceId,
+    planCode: offer.planCode, planName: offer.planName, amountMinor: offer.amountMinor, currency: offer.currency,
+    billingInterval: offer.billingInterval, effectiveAt: offer.change!.effectiveAt };
+}
+
 // API text is always inserted as text nodes, never interpreted as HTML or links.
 export function renderContractDocuments(container: HTMLElement, pack: ContractPackage) {
   const doc = container.ownerDocument;

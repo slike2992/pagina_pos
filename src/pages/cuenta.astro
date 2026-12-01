@@ -174,7 +174,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
 
   <script>
     import { bindCustomerSupport } from "../lib/customer-support";
-    import { bindCustomerContract } from "../lib/customer-contract";
+    import { bindCustomerContract, readScheduledRenewalConsent } from "../lib/customer-contract";
     import { bindCustomerBilling } from "../lib/customer-billing";
     import { createIdempotencyKey } from "../scripts/client-idempotency";
     import { prepareWompiSession } from "../lib/wompi-client";
@@ -251,6 +251,12 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     let paymentSourceConfig: PaymentSourceConfig | null = null;
     let paymentSourceBusy = false;
     let paymentSourceAttempt = "";
+    let sourceConsentGeneration = 0;
+    let sourceConsentScope = "";
+    let sourceConsentKey = "";
+    let sourceConsentTerms = "";
+    let sourceConsentPending: Promise<boolean> | null = null;
+    let sourceRegistrationBlocked = false;
     let accountLogin: LoginResult | null = null;
     let recoveryOffer: RecoveryOffer | null = null;
     let recoveryCheckout: RecoveryCheckout | null = null;
@@ -298,6 +304,9 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         if (!canReviewPaidPlanChange() || pendingChange?.subscriptionChangeId !== change.subscriptionChangeId) return;
         pendingChange = change;
         if (change.nextAction === "wait_for_period_end") {
+          invalidateSourceConsent();
+          void loadSourceConsent();
+          void preparePaymentSource();
           accountStatus.textContent = `Cambio a ${change.toPlan.name} programado para el ${paidPlanDate(change.effectiveAt)}. No se cobra ahora. Tus datos se conservarán.`;
           accountStatus.dataset.state = "success";
           renderAccountActions(); return;
@@ -470,6 +479,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         ? `Cambio a ${pendingChange.toPlan.name}. ${pendingChange.nextAction === "requote" ? "Cotización anterior" : "Importe cotizado"}: ${recoveryAmount(pendingChange.quote.amountMinor, pendingChange.quote.currency)}. ${pendingMessages[pendingChange.nextAction]}` : "");
       pendingPlanRefresh.disabled = subscriptionRefreshing || recoveryBusy || renewalBusy || posBusy || paymentSourceBusy || planBusy;
       retryPlans.disabled = catalogBusy || subscriptionRefreshing || planBusy;
+      if (!sourceConsentCurrent()) {
+        paymentSourceButton.disabled = true;
+        termsAcceptance.disabled = personalDataAcceptance.disabled = recurringAcceptance.disabled = true;
+      }
       if (canOpenPos() && !posBusy && !subscriptionRefreshing && !trialPurchaseBusy) {
         posLink.href = posUrl;
         posLink.removeAttribute("aria-disabled");
@@ -530,7 +543,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       field("subscription-status").textContent = statusLabels[subscription.status] ?? subscription.status;
       field("period-end").textContent = hasOpenTrial() ? "Sin período pagado durante la prueba" : formatDate(subscription.currentPeriodEnd);
       if (hasOpenTrial()) field("price").textContent += " después de la prueba";
-      field("recurring-consent").textContent = `Autorizo la renovación automática de ${subscription.plan.name} por ${new Intl.NumberFormat("es-CO", { style: "currency", currency: subscription.price.currency, maximumFractionDigits: 0 }).format(subscription.price.amountMinor / 100)} ${subscription.price.currency} ${subscription.price.billingInterval === "annual" ? "al año" : "al mes"}, desde mi próximo periodo. Puedo cancelar la renovación desde Mi cuenta.`;
+      invalidateSourceConsent();
+      field("recurring-consent").textContent = "Verificando las condiciones de la próxima renovación…";
       field("cancel-date").textContent = formatDate(subscription.currentPeriodEnd);
       const scheduled = subscription.cancelAtPeriodEnd || subscription.status === "cancel_at_period_end";
       const canManage = ["owner", "admin", "billing"].includes(login.tenant.role);
@@ -543,6 +557,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       renderAccountActions();
       loginForm.hidden = true;
       panel.hidden = false;
+      void loadSourceConsent();
       void refreshPlanCatalog();
       if (!hasOpenTrial() || !canManage) void customerContract.refresh();
       void customerSupport.refresh();
@@ -839,9 +854,85 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       if (url.protocol !== "https:") throw new Error("Wompi devolvió un contrato inseguro.");
       return url.href;
     };
+    function consentScope() { return accessToken && accountLogin && currentSubscription
+      ? JSON.stringify([accessToken, loginGeneration, accountLogin.tenant.tenantId, currentSubscription.subscriptionId,
+        accountLogin.tenant.role, currentSubscription.status, currentSubscription.cancelAtPeriodEnd,
+        currentSubscription.plan.code, currentSubscription.price, currentSubscription.currentPeriodStart, currentSubscription.currentPeriodEnd,
+        pendingChange?.status === "scheduled" ? pendingChange : null, pendingProblem]) : ""; }
+    function sourceConsentCurrent() { return Boolean(sourceConsentKey && sourceConsentScope === consentScope() && !sourceConsentPending); }
+    const invalidateSourceConsent = () => {
+      sourceConsentGeneration++; sourceConsentScope = ""; sourceConsentKey = ""; sourceConsentPending = null;
+      if (!paymentSourceBusy) paymentSourceAttempt = "";
+      termsAcceptance.checked = personalDataAcceptance.checked = recurringAcceptance.checked = false;
+      field("recurring-consent").textContent = "Verificando las condiciones de la próxima renovación…";
+      paymentSourceButton.disabled = true;
+      termsAcceptance.disabled = personalDataAcceptance.disabled = recurringAcceptance.disabled = true;
+    };
+    const loadSourceConsent = (): Promise<boolean> => {
+      if (sourceConsentCurrent()) return Promise.resolve(true);
+      if (sourceConsentPending && sourceConsentScope === consentScope()) return sourceConsentPending;
+      const token = accessToken, login = accountLogin, subscription = currentSubscription, scope = consentScope();
+      const change = pendingChange;
+      if (!scope || !login || !subscription || hasOpenTrial()) return Promise.resolve(false);
+      invalidateSourceConsent(); sourceConsentScope = scope;
+      const generation = sourceConsentGeneration;
+      const current = () => generation === sourceConsentGeneration && scope === consentScope()
+        && token === accessToken && login === accountLogin && subscription === currentSubscription;
+      const task = (async () => {
+        await Promise.resolve(); // Publish the pending promise before any synchronous completion.
+        try {
+          if (!current()) return false;
+          if (pendingProblem) throw new Error("Unverified pending change");
+          let text: string, terms: string;
+          if (change?.status === "scheduled" && change.nextAction === "wait_for_period_end") {
+            field("recurring-consent").textContent = "Verificando la tarifa del cambio aceptado antes de autorizar una nueva tarjeta…";
+            const response = await fetch(`${apiUrl}/v1/me/subscription/changes/${encodeURIComponent(change.subscriptionChangeId)}/contract`, {
+              headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+              credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
+            if (!current() || stopOnUnauthorized(response, current)) return false;
+            if (!response.ok) throw new Error("Contract unavailable");
+            const body: unknown = await response.json();
+            if (!current()) return false;
+            const offer = readScheduledRenewalConsent(body, subscription.subscriptionId, { change, fromPlanCode: subscription.plan.code,
+              currentPeriodStart: subscription.currentPeriodStart!, currentPeriodEnd: subscription.currentPeriodEnd! });
+            terms = JSON.stringify(offer);
+            text = `Autorizo la renovación automática de ${offer.planName} por ${recoveryAmount(offer.amountMinor, offer.currency)} ${offer.billingInterval === "annual" ? "al año" : "al mes"}, desde el ${paidPlanDate(offer.effectiveAt)}, según el contrato aceptado. Puedo cancelar la renovación desde Mi cuenta.`;
+          } else {
+            terms = JSON.stringify([subscription.plan, subscription.price]);
+            text = `Autorizo la renovación automática de ${subscription.plan.name} por ${new Intl.NumberFormat("es-CO", { style: "currency", currency: subscription.price.currency, maximumFractionDigits: 0 }).format(subscription.price.amountMinor / 100)} ${subscription.price.currency} ${subscription.price.billingInterval === "annual" ? "al año" : "al mes"}, desde mi próximo periodo. Puedo cancelar la renovación desde Mi cuenta.`;
+          }
+          if (!current()) return false;
+          if (terms !== sourceConsentTerms) termsAcceptance.checked = personalDataAcceptance.checked = recurringAcceptance.checked = false;
+          sourceConsentTerms = terms; sourceConsentKey = terms; field("recurring-consent").textContent = text;
+          return true;
+        } catch {
+          if (current()) {
+            sourceConsentKey = "";
+            field("recurring-consent").textContent = "No pudimos verificar la tarifa de renovación. Actualiza Mi cuenta antes de autorizar una nueva tarjeta.";
+            termsAcceptance.checked = personalDataAcceptance.checked = recurringAcceptance.checked = false;
+          }
+          return false;
+        } finally { if (current()) {
+          sourceConsentPending = null;
+          if (sourceConsentKey && paymentSourceConfig && !paymentSourceBusy && !sourceRegistrationBlocked) {
+            paymentSourceButton.disabled = false;
+            termsAcceptance.disabled = personalDataAcceptance.disabled = recurringAcceptance.disabled = false;
+          }
+          if (sourceConsentKey && !paymentSourceConfig && !paymentSourceBusy && !sourceRegistrationBlocked && change?.status === "scheduled") void preparePaymentSource();
+          renderAccountActions();
+        } }
+      })();
+      sourceConsentPending = task;
+      return task;
+    };
     const preparePaymentSource = async () => {
-      if (subscriptionRefreshing || paymentSourceBusy || !accessToken || hasOpenTrial()) return;
+      if (subscriptionRefreshing || paymentSourceBusy || !accessToken || hasOpenTrial() || sourceRegistrationBlocked) return;
+      if (!await loadSourceConsent() || !sourceConsentCurrent() || paymentSourceBusy || !accessToken) return;
       const preparingAccessToken = accessToken;
+      const preparingConsent = sourceConsentKey;
+      const preparingGeneration = sourceConsentGeneration;
+      const preparationCurrent = () => accessToken === preparingAccessToken && preparingGeneration === sourceConsentGeneration
+        && sourceConsentCurrent() && sourceConsentKey === preparingConsent;
       paymentSourceBusy = true;
       renderAccountActions();
       paymentSourceButton.disabled = true;
@@ -857,7 +948,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         });
         if (stopOnUnauthorized(currentResponse, () => accessToken === preparingAccessToken)) return;
         const currentBody = await currentResponse.json();
-        if (accessToken !== preparingAccessToken) return;
+        if (!preparationCurrent()) return;
         if (!currentResponse.ok) throw currentBody;
         const current = currentBody.paymentSource as PaymentSource | null;
         field("payment-source-current").textContent = current?.displayHint
@@ -868,7 +959,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         const body = await response.json();
         if (!response.ok) throw body;
         const config = body as PaymentSourceConfig;
-        if (accessToken !== preparingAccessToken) return;
+        if (!preparationCurrent()) return;
         field("wompi-terms").setAttribute("href", safeContractUrl(config.acceptance.permalink));
         field("wompi-personal-data").setAttribute("href", safeContractUrl(config.personalDataAuthorization.permalink));
         paymentSourceConfig = config;
@@ -878,7 +969,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         paymentSourceStatus.textContent = "";
         paymentSourceButton.disabled = false;
       } catch (error) {
-        if (accessToken !== preparingAccessToken) return;
+        if (!preparationCurrent()) return;
         paymentSourceStatus.textContent = messageFrom(error, error instanceof Error ? error.message : "No fue posible preparar el registro seguro.");
         paymentSourceStatus.dataset.state = "error";
         paymentSourceButton.textContent = "Reintentar registro seguro";
@@ -887,6 +978,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         if (accessToken === preparingAccessToken) {
           paymentSourceBusy = false;
           renderAccountActions();
+          if (!preparationCurrent() && sourceConsentCurrent() && !paymentSourceSection.hidden) void preparePaymentSource();
         }
       }
     };
@@ -944,7 +1036,8 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
     });
 
     paymentSourceButton.addEventListener("click", async () => {
-      if (subscriptionRefreshing || paymentSourceBusy || !accessToken || hasOpenTrial()) return;
+      if (subscriptionRefreshing || paymentSourceBusy || sourceRegistrationBlocked || !accessToken || hasOpenTrial()) return;
+      if (!sourceConsentCurrent()) { await preparePaymentSource(); return; }
       if (!paymentSourceConfig) { await preparePaymentSource(); return; }
       if (!termsAcceptance.checked || !personalDataAcceptance.checked || !recurringAcceptance.checked) {
         paymentSourceStatus.textContent = "Acepta los documentos de Wompi y autoriza la renovación automática para continuar.";
@@ -952,6 +1045,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         return;
       }
       const registrationAccessToken = accessToken;
+      const registrationConsent = sourceConsentKey;
+      const registrationGeneration = sourceConsentGeneration;
+      const registrationCurrent = () => accessToken === registrationAccessToken && registrationGeneration === sourceConsentGeneration
+        && sourceConsentCurrent() && sourceConsentKey === registrationConsent;
       const config = paymentSourceConfig;
       const attempt = createIdempotencyKey();
       paymentSourceAttempt = attempt;
@@ -962,7 +1059,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       paymentSourceStatus.dataset.state = "";
       try {
       const sessionId = await prepareWompiSession(config);
-      if (accessToken !== registrationAccessToken || paymentSourceAttempt !== attempt) return;
+      if (!registrationCurrent() || paymentSourceAttempt !== attempt) return;
       const WidgetCheckout = (window as typeof window & { WidgetCheckout?: WidgetCheckoutConstructor }).WidgetCheckout;
       if (!WidgetCheckout) throw new Error("La ventana segura de Wompi no quedó disponible. Vuelve a intentarlo.");
       const checkout = new WidgetCheckout({
@@ -972,7 +1069,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       });
       let submitted = false;
       checkout.open(async (result) => {
-        if (subscriptionRefreshing || submitted || paymentSourceAttempt !== attempt || accessToken !== registrationAccessToken) return;
+        if (subscriptionRefreshing || submitted || paymentSourceAttempt !== attempt || !registrationCurrent()) return;
         const source = result?.payment_source;
         if (!source || typeof source.token !== "string" || !["CARD", "NEQUI"].includes(source.type)) {
           paymentSourceStatus.textContent = "Wompi no devolvió un medio de pago válido.";
@@ -1004,7 +1101,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           });
           if (stopOnUnauthorized(response, () => accessToken === registrationAccessToken && paymentSourceAttempt === attempt)) return;
           const body = await response.json();
-          if (accessToken !== registrationAccessToken || paymentSourceAttempt !== attempt) return;
+          if (!registrationCurrent() || paymentSourceAttempt !== attempt) return;
           if (!response.ok) throw body;
           paymentSourceStatus.textContent = body.displayHint
             ? `${body.displayHint} quedó disponible para la renovación.`
@@ -1012,17 +1109,19 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           field("payment-source-current").textContent = body.displayHint ?? "Medio de pago registrado";
           paymentSourceButton.textContent = "Cambiar tarjeta";
           paymentSourceStatus.dataset.state = "success";
+          sourceRegistrationBlocked = false;
           termsAcceptance.checked = false;
           personalDataAcceptance.checked = false;
           recurringAcceptance.checked = false;
           paymentSourceButton.disabled = false;
         } catch (error) {
-          if (accessToken !== registrationAccessToken || paymentSourceAttempt !== attempt) return;
+          if (!registrationCurrent() || paymentSourceAttempt !== attempt) return;
           paymentSourceStatus.textContent = messageFrom(error, "No fue posible confirmar el medio de pago.");
           paymentSourceStatus.dataset.state = "error";
           const code = typeof error === "object" && error && "error" in error
             ? (error as { error?: { code?: string } }).error?.code
             : undefined;
+          sourceRegistrationBlocked = code !== "payment_source_provider_rejected";
           paymentSourceButton.disabled = code !== "payment_source_provider_rejected";
         } finally {
           if (paymentSourceAttempt === attempt && accessToken === registrationAccessToken) {
@@ -1341,6 +1440,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       void loadRecoveryOffer(true);
     });
     const resetAccount = (message = "") => {
+      invalidateSourceConsent(); sourceConsentTerms = ""; sourceRegistrationBlocked = false;
       contractCheckoutContinuation = null;
       trialPurchase.reset();
       customerContract.reset(); customerSupport.reset(); customerBilling.reset();
