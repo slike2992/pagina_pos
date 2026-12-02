@@ -4,6 +4,7 @@
     "subscription.trials.v1",
     "subscriptions.trial-plan-purchase.v1",
     "subscriptions.paid-plan-contracts.v1",
-    "subscriptions.trial-payment-cancellation.v1"
+    "subscriptions.trial-payment-cancellation.v1",
+    "subscriptions.trial-payment-self-service.v1"
   ]
 }

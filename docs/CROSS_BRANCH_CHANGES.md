@@ -1,5 +1,37 @@
 # Cambios transversales de la web comercial
 
+## 2026-12-01 — Verificación explícita de cancelación por referencia
+
+- Mi cuenta consume los campos opcionales `cancellation.verificationAvailable`
+  (booleano) y `recheckAt` (fecha ISO con zona). Muestra la fecha recibida en hora
+  Colombia y ofrece «Verificar y cancelar» sólo cuando el servidor lo permite.
+  No calcula la ventana del proveedor ni deduce disponibilidad por el tiempo
+  transcurrido. Las fechas y tipos inválidos bloquean la acción.
+- El diálogo explica la consulta GET de Wompi realizada por el servidor dentro
+  del POST explícito de cancelación. Conserva orden/revisión, clave idempotente,
+  guards de sesión/tenant/generación e invalidación del contrato/checkout. No
+  acepta términos, inicia cobros, genera enlaces ni promete cancelación inmediata.
+  Actualizar sólo reconsulta; no hay worker, polling o replay automático en la web.
+- El bloque de cancelación incluye el marcador HTML fijo
+  `data-trial-self-service="reference-api"`. `contracts/api-features.json` añade
+  `subscriptions.trial-payment-self-service.v1`, conservando todas las capacidades
+  anteriores. Consumidores: API de trial-purchase/cancel-payment y empaquetador/
+  publicador SaaS, que debe exigir esa capacidad al detectar el marcador. El padre
+  integra el runtime y su gate por separado; este commit no publica la web.
+- Compatibilidad: si la API omite ambos campos se conserva la cancelación legada,
+  incluido `review_required.canRequest:true`. La cancelación pendiente mantiene
+  checkout bloqueado y el mensaje API se presenta una vez. La lectura compatible
+  no sustituye la exigencia de runtime al publicar esta nueva web. Sin cambios
+  SQL, configuración, POS ni fechas de prueba.
+- Validación Node24.22.3:430/430 pruebas focales de cuenta/contratos/soporte,
+  incluidas parse/render/acción, campos inválidos, permisos, confirmaciones
+  obsoletas, refresh sin replay e idempotencia. Astro check100 archivos sin
+  incidencias, build local20 páginas y marcador comprobado en el HTML generado.
+  Evidencia DOM/HTTP simulada; sin navegador, proveedor real, aceptación o deploy.
+- Sync web: fetch de origin y revisión de ancestry/CROSS, sin commits entrantes
+  desde `origin/develop`99d6643. Este repositorio no tiene `sync:check` ni checker
+  común instalado. Los logs sin seguimiento de `artifacts/` quedan fuera del commit.
+
 ## 2026-12-01 — Cancelación publicada en producción
 
 - Web productiva inmutable `2da2c5cbb991`, compatible con runtime SaaS

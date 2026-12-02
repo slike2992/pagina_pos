@@ -54,7 +54,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           <p data-field="trial-purchase-blocking" role="status" aria-live="polite"></p>
           <ul data-field="trial-purchase-resources" aria-label="Uso y capacidades del plan elegido"></ul>
           <p data-field="trial-purchase-order"></p>
-          <p data-field="trial-purchase-cancellation" role="status" aria-live="polite"></p>
+          <p data-field="trial-purchase-cancellation" data-trial-self-service="reference-api" role="status" aria-live="polite"></p>
           <p>Las excepciones autorizadas en Control se comprueban al actualizar. Elegir un plan no elimina datos ni cancela el intento anterior. No pagues un plan equivocado. Al preparar el checkout, el POS reserva la capacidad del destino durante el pago para evitar que se exceda.</p>
         </section>
         <p data-field="trial-payment" role="status" aria-live="polite" hidden></p>

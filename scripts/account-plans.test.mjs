@@ -954,6 +954,65 @@ const cancellablePurchase = (model, changes = {}) => trialPurchaseFixture(model,
     status:'pending_payment', expiresAt:'2099-01-01T00:00:00Z'}, cancellation:cancellation(), ...changes});
 const cancellationCalls = h => h.calls.filter(call => call.url.endsWith('/trial-purchase/cancel-payment'));
 const confirmTrialCancellation = async h => {await h.click('cancel-trial-payment'); await h.click('confirm-cancel-trial-payment');};
+const selfServicePurchase = (model, fields = {}) => cancellablePurchase(model, {
+  currentOrder: {...cancellablePurchase(model).currentOrder, status:'expired', expiresAt:'2000-01-01T10:15:00Z'},
+  cancellation:cancellation('review_required',{canRequest:true, requestedAt:'2000-01-01T10:00:00Z',safeAfter:'2000-01-01T10:15:00Z',
+    verificationAvailable:true,recheckAt:'2000-01-01T10:18:00Z',message:'Consulta Wompi para verificar si se puede cancelar.',...fields}),
+});
+
+test('self-service metadata is optional and round-trips booleans/ISO without adding fields to legacy snapshots',()=>{
+  const model={subscriptionId:'11111111-1111-4111-8111-111111111111',plan:{code:'professional-fe',name:'Prueba'},price:{amountMinor:123451,currency:'COP',billingInterval:'monthly'}};
+  const raw=selfServicePurchase(model),parsed=readTrialPurchase(raw,purchaseContext(model));
+  assert.deepEqual(parsed.cancellation,raw.cancellation);assert.equal(parsed.canCheckout,false);
+  assert.equal(Object.hasOwn(readTrialPurchase(cancellablePurchase(model),purchaseContext(model)).cancellation,'verificationAvailable'),false);
+});
+
+for(const fields of [{verificationAvailable:null},{verificationAvailable:'true'},{verificationAvailable:1},{recheckAt:null},{recheckAt:0},
+  {recheckAt:'soon'},{recheckAt:'2000-02-30T10:18:00Z'},{recheckAt:'2000-01-01T24:00:00Z'},{recheckAt:'2000-01-01'},
+  {canRequest:false},{state:'waiting_expiry'},{state:'cancelled'}]) test(`invalid self-service fields block both parsing and synthetic actions: ${JSON.stringify(fields)}`,async()=>{
+  const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(selfServicePurchase(model,fields))});await h.login();
+  assert.throws(()=>readTrialPurchase(selfServicePurchase(h.model,fields),purchaseContext(h.model)));
+  assert.equal(h.get("[data-action='cancel-trial-payment']").hidden,true);await confirmTrialCancellation(h);
+  assert.equal(cancellationCalls(h).length,0);assert.equal(h.get("[data-action='contract-trial']").disabled,true);
+});
+
+test('configured waiting shows recheck date in Colombia and requires refresh plus explicit verification even after its date',async()=>{
+  let ready=false;
+  const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(selfServicePurchase(model,{verificationAvailable:ready,canRequest:ready,
+    recheckAt:'2000-01-01T10:18:00Z'})),cancelTrialPayment:(_call,model)=>reply(selfServicePurchase(model,{verificationAvailable:false,canRequest:false}))});
+  await h.login();assert.equal(h.get("[data-action='cancel-trial-payment']").hidden,true);
+  const detail=h.get("[data-field='trial-purchase-cancellation']").textContent;
+  assert.match(detail,/2000-01-01 05:18:00 \(hora Colombia\)/);assert.match(detail,/no se realiza automáticamente/);
+  await confirmTrialCancellation(h);assert.equal(cancellationCalls(h).length,0);
+  ready=true;await flush();await confirmTrialCancellation(h);assert.equal(cancellationCalls(h).length,0);
+  await h.click('refresh-trial-purchase');assert.equal(h.get("[data-action='cancel-trial-payment']").textContent,'Verificar y cancelar');
+  await h.click('cancel-trial-payment');assert.equal(cancellationCalls(h).length,0);
+  assert.equal(h.get('#trial-payment-cancel-title').textContent,'Verificar y cancelar');
+  assert.match(h.get('#trial-payment-cancel-copy').textContent,/servidor consultará Wompi por GET/);
+  assert.match(h.get('#trial-payment-cancel-copy').textContent,/no hay pagos ni transacciones en curso/);
+  assert.doesNotMatch(h.get('#trial-payment-cancel-copy').textContent,/fallo confirmado|fallo del intento/);
+  assert.equal(h.get("[data-action='confirm-cancel-trial-payment']").textContent,'Verificar y cancelar');
+  const events=h.contractEvents.length;await h.click('confirm-cancel-trial-payment');
+  assert.equal(cancellationCalls(h).length,1);assert.deepEqual(JSON.parse(cancellationCalls(h)[0].body),{expectedOrderId:trialReceipt().orderId,expectedRevision:0});
+  assert.deepEqual(h.contractEvents.slice(events),['reset','refresh']);assert.equal(h.get("[data-action='contract-trial']").disabled,true);
+  assert.equal(h.calls.filter(call=>call.method==='POST'&&!call.url.includes('/auth/')).length,1);
+});
+
+test('future recheck defensively hides verification despite an inconsistent true flag and never posts',async()=>{
+  const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(selfServicePurchase(model,{recheckAt:'2099-01-01T10:18:00Z'}))});await h.login();
+  assert.equal(h.get("[data-action='cancel-trial-payment']").hidden,true);assert.match(h.get("[data-field='trial-purchase-cancellation']").textContent,/2099-01-01 05:18:00/);
+  await confirmTrialCancellation(h);assert.equal(cancellationCalls(h).length,0);
+});
+
+test('self-service refresh invalidates an open confirmation; an uncertain explicit retry keeps the payload/key without automatic replay',async()=>{
+  let ready=true,attempts=0;
+  const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(selfServicePurchase(model,{verificationAvailable:ready,canRequest:ready})),
+    cancelTrialPayment:()=>{attempts++;throw new Error('network');}});await h.login();await h.click('cancel-trial-payment');
+  ready=false;await h.click('refresh-trial-purchase');await h.click('confirm-cancel-trial-payment');assert.equal(attempts,0);
+  ready=true;await h.click('refresh-trial-purchase');await confirmTrialCancellation(h);assert.equal(attempts,1);
+  await h.click('refresh-trial-purchase');assert.equal(attempts,1);await confirmTrialCancellation(h);
+  const [first,second]=cancellationCalls(h);assert.equal(attempts,2);assert.equal(first.body,second.body);assert.equal(first.headers['idempotency-key'],second.headers['idempotency-key']);
+});
 
 test('cancellation is optional for legacy API views and every supported state retains its server detail', () => {
   const model = {subscriptionId:'11111111-1111-4111-8111-111111111111',plan:{code:'professional-fe',name:'Prueba'},
@@ -1169,6 +1228,8 @@ test('changing scope before confirmation cannot submit the order from the previo
 
 test('cancellation markup stays inside plan selection and uses the native account dialog pattern without terms',()=>{
   const section=page.match(/<section data-section="trial-purchase"[\s\S]*?<\/section>/)[0];
+  assert.match(section,/<p[^>]*data-field="trial-purchase-cancellation"[^>]*data-trial-self-service="reference-api"/);
+  assert.equal(page.split('data-trial-self-service="reference-api"').length-1,1);
   assert.match(section,/<button[^>]*data-action="cancel-trial-payment"[^>]*hidden disabled>Cancelar intento de pago<\/button>/);
   const dialog=page.match(/<dialog id="trial-payment-cancel-dialog"[\s\S]*?<\/dialog>/)[0];
   assert.match(dialog,/aria-labelledby="trial-payment-cancel-title" aria-describedby="trial-payment-cancel-copy"/);
@@ -1200,7 +1261,7 @@ test('web publication contract requires the exact cancellation API feature along
   const contract=JSON.parse(await readFile(new URL('../contracts/api-features.json',import.meta.url),'utf8'));
   assert.equal(contract.schema,1);
   assert.deepEqual(contract.apiFeatures,['subscription.trials.v1','subscriptions.trial-plan-purchase.v1',
-    'subscriptions.paid-plan-contracts.v1','subscriptions.trial-payment-cancellation.v1']);
+    'subscriptions.paid-plan-contracts.v1','subscriptions.trial-payment-cancellation.v1','subscriptions.trial-payment-self-service.v1']);
   assert.equal(new Set(contract.apiFeatures).size,contract.apiFeatures.length);
 });
 
