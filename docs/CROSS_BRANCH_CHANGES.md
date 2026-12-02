@@ -1,5 +1,14 @@
 # Cambios transversales de la web comercial
 
+## 2026-12-02 — Enlace corto para perfiles de Cripton
+
+- `/bio/` reúne los accesos a la web, los planes, el registro y las redes
+  oficiales. `/enlaces/` conserva la compatibilidad mediante una redirección
+  estática y un enlace manual al destino fijo `/bio/` del mismo dominio.
+- Ambas páginas quedan fuera del sitemap y del índice. La prueba SEO verifica
+  el destino exacto y la ausencia de formularios y scripts en esas páginas.
+  No requiere cambios de API, POS ni base de datos.
+
 ## 2026-12-01 — Retirar el resumen de un checkout cancelado
 
 - Hallazgo del navegador staging: la cancelación ya completada devuelve
