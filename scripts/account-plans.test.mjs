@@ -118,7 +118,9 @@ function browser(options = {}) {
       if (route === '/v1/auth/login') { loginCount++; tenant = { tenantId: `tenant-${loginCount}`, tenantKey: `qa-${loginCount}`, name: `Empresa ${loginCount}`, role: options.role || 'owner', status: 'active' };
         return reply({ accessToken: `synthetic-${loginCount}`, principal: { displayName: 'QA' }, tenant }); }
       if (route === '/v1/me/subscription') return options.readSubscription ? options.readSubscription(call, model, loginCount) : reply(structuredClone(model));
-      if (route === '/v1/me/subscription/trial-purchase') return options.trialPurchase ? options.trialPurchase(call, model, loginCount) : reply(trialPurchaseFixture(model));
+      if (route === '/v1/me/subscription/trial-purchase') return options.trialPurchase ? options.trialPurchase(call, model, loginCount) : reply(trialPurchaseFixture(model,
+        model.trial?.payment ? {currentOrder:{orderId:trialReceipt().orderId,reference:model.trial.payment.reference,
+          status:model.trial.payment.status==='expired'?'expired':'pending_payment',expiresAt:model.trial.payment.expiresAt}} : {}));
       if (route === '/v1/me/subscription/trial-purchase/cancel-payment') return options.cancelTrialPayment ? options.cancelTrialPayment(call, model, loginCount) : assert.fail('Unexpected cancellation');
       if (route === '/v1/me/subscription/recovery') return options.recovery ? options.recovery(call,model) : assert.fail('Unexpected recovery offer');
       if (route === '/v1/me/tenants') return reply({ activeTenantId: tenant.tenantId, tenants: [tenant] });
@@ -145,7 +147,7 @@ function browser(options = {}) {
   run(accountCode, name => {
     if (name === '../lib/customer-support') return { bindCustomerSupport: () => ({ reset() {}, refresh() {} }) };
     if (name === '../lib/customer-billing') return { bindCustomerBilling: () => ({ reset() {}, refresh() {} }) };
-    if (name === '../lib/customer-contract') return { bindCustomerContract: () => ({ reset() {contractEvents.push('reset');}, refresh() {contractEvents.push('refresh');}, isEngaged:()=>options.contractEngaged ?? false, beforeCheckout: async () => true, canContinue: () => true, beforeOperation: async () => true, canOperate: () => true,
+    if (name === '../lib/customer-contract') return { bindCustomerContract: (_root,binding) => ({ reset() {contractEvents.push('reset');}, refresh() {contractEvents.push('refresh');}, isEngaged:()=>options.contractEngaged ?? false, beforeCheckout: async () => options.beforeTrialCheckout ? options.beforeTrialCheckout(binding.getPurchaseChoice?.()) : true, canContinue: () => true, beforeOperation: async () => true, canOperate: () => true,
       beforePlanChange: async review => { contractReviews.push(plain(review)); return true; } }) };
     if (name === '../lib/account-plans') return run(plansCode);
     if (name === '../lib/subscription-upgrade') return run(upgradeCode);
@@ -1303,17 +1305,67 @@ test(`trial payment presentation preserves the legacy ${status} offer when optio
   assert.equal(h.get("[data-action='trial-payment-result']").hidden,false);assert.equal(h.navigations.length,0);
 });
 
-test('trial payment presentation clears pending cancellation on a verified legacy refresh without opening checkout',async()=>{
+test('verified refresh with no current order clears pending cancellation and its retired payment without opening checkout',async()=>{
   let pending=true;
   const h=browser({subscription:{...trialSubscription(),trial:{...trial(),payment:payment('expired')}},
     trialPurchase:(_call,model)=>reply(pending?cancellablePurchase(model,{cancellation:cancellation('review_required')}):trialPurchaseFixture(model))});
   await h.login();assert.equal(h.get("[data-action='contract-trial']").hidden,true);
   pending=false;await h.click('refresh-trial-purchase');
   assert.equal(h.get("[data-action='contract-trial']").hidden,false);assert.equal(h.get("[data-action='contract-trial']").disabled,false);
-  assert.equal(h.get("[data-action='contract-trial']").textContent,'Generar nuevo enlace de pago');
-  assert.match(h.get("[data-field='trial-payment']").textContent,/Puedes preparar otro enlace/);
+  assert.equal(h.get("[data-action='contract-trial']").textContent,`Contratar ${h.model.plan.name}`);
+  assert.equal(h.get("[data-field='trial-payment']").textContent,'');
+  assert.equal(h.get("[data-action='trial-payment-result']").hidden,true);
   assert.equal(h.get("[data-field='trial-purchase-cancellation']").textContent,'');
   assert.equal(h.calls.some(call=>call.url.endsWith('/trial-checkout')),false);assert.equal(h.navigations.length,0);
+});
+
+for(const status of ['expired','declined','pending']) test(`retired cancellation clears the old ${status} checkout through Professional selection and contract preparation`,async()=>{
+  let cancelled=false,selected=false;
+  const oldPayment={...payment(status),reference:'OLD-BASIC-REFERENCE'},contractChoices=[];
+  const view=model=>{
+    const snapshot=trialPurchaseFixture(model,{currentOrder:cancelled?null:{orderId:trialReceipt().orderId,reference:oldPayment.reference,status:'expired',expiresAt:oldPayment.expiresAt},
+      canSelect:cancelled,canCheckout:cancelled,...(!selected?{cancellation:cancellation(cancelled?'cancelled':'review_required',{canRequest:!cancelled})}:{})});
+    if(selected)snapshot.choice={...snapshot.choice,revision:1,planCode:'professional',planName:'Profesional',priceId:'99999999-9999-4999-8999-999999999999',amountMinor:8990000};
+    return snapshot;
+  };
+  const newId='88888888-8888-4888-8888-888888888888',newUrl=new URL('https://checkout.wompi.co/p/');
+  newUrl.searchParams.set('redirect-url',`https://web.example.invalid/pago/resultado?checkoutSessionId=${newId}`);
+  const h=browser({planCode:'basic',subscription:{...trialSubscription(),trial:{...trial(),payment:oldPayment}},
+    trialPurchase:(call,model)=>{if(call.method==='PUT')selected=true;return reply(view(model));},
+    cancelTrialPayment:(_call,model)=>{cancelled=true;return reply(view(model));},
+    beforeTrialCheckout:choice=>{contractChoices.push(plain(choice));return true;},
+    trialCheckout:()=>reply({...trialReceipt(),checkoutSessionId:newId,orderId:'77777777-7777-4777-8777-777777777777',checkoutUrl:newUrl.href,amountInCents:8990000})});
+  await h.login();const originalTrial=plain(h.model.trial);
+  await confirmTrialCancellation(h);
+  const assertRetired=()=>{
+    assert.equal(h.get("[data-field='trial-payment']").textContent,'');assert.equal(h.get("[data-field='trial-payment']").hidden,true);
+    assert.equal(h.get("[data-action='trial-payment-result']").hidden,true);assert.equal(h.get("[data-action='trial-payment-result']").href,undefined);
+    assert.doesNotMatch(h.get("[data-action='contract-trial']").textContent,/Generar nuevo enlace|Reintentar pago|Continuar pago/);
+  };
+  assertRetired();await chooseTrial(h,'professional');await h.click('choose-trial-plan');assertRetired();
+  await h.click('refresh-trial-purchase');assertRetired();
+  assert.equal(h.get("[data-action='contract-trial']").textContent,'Contratar Profesional');assert.equal(h.get("[data-action='contract-trial']").disabled,false);
+  assert.deepEqual(h.model.trial,originalTrial);assert.equal(h.model.plan.code,'basic');assert.equal(h.navigations.length,0);
+  assert.equal(h.calls.filter(call=>call.url.endsWith('/trial-checkout')).length,0);assert.equal(contractChoices.length,0);
+  await h.click('contract-trial');assert.equal(contractChoices[0].planCode,'professional');
+  assert.deepEqual(JSON.parse(h.calls.find(call=>call.url.endsWith('/trial-checkout')).body),{subscriptionId:h.model.subscriptionId,purchaseRevision:1});
+  assert.deepEqual(h.navigations,[newUrl.href]);assert.deepEqual(h.model.trial,originalTrial);
+});
+
+for(const status of ['approved','fulfilled']) test(`a no-current-order snapshot never hides ${status} financial evidence or enables another checkout`,async()=>{
+  const h=browser({subscription:{...trialSubscription(),trial:{...trial(),payment:payment(status)}},
+    trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{currentOrder:null,cancellation:cancellation('cancelled',{canRequest:false})}))});
+  await h.login();assert.match(h.get("[data-field='trial-payment']").textContent,/fue confirmado/);
+  assert.equal(h.get("[data-action='trial-payment-result']").hidden,false);assert.equal(h.get("[data-action='contract-trial']").disabled,true);
+  await h.click('contract-trial');assert.equal(h.calls.some(call=>call.url.endsWith('/trial-checkout')),false);assert.equal(h.navigations.length,0);
+});
+
+test('a new current order cannot resume stale payment metadata from a different reference',async()=>{
+  const h=browser({subscription:{...trialSubscription(),trial:{...trial(),payment:{...payment('expired'),reference:'OLD-RETIRED'}}},
+    trialPurchase:(_call,model)=>reply(trialPurchaseFixture(model,{currentOrder:{orderId:'77777777-7777-4777-8777-777777777777',reference:'NEW-CURRENT',status:'pending_payment',expiresAt:'2099-01-01T00:00:00Z'}}))});
+  await h.login();assert.equal(h.get("[data-field='trial-payment']").textContent,'');assert.equal(h.get("[data-action='trial-payment-result']").hidden,true);
+  assert.doesNotMatch(h.get("[data-action='contract-trial']").textContent,/Generar nuevo enlace|Continuar pago|Reintentar pago/);
+  assert.match(h.get("[data-field='trial-purchase-order']").textContent,/NEW-CURRENT/);assert.equal(h.navigations.length,0);
 });
 
 test('trial payment presentation without payment metadata still hides contracting while cancellation awaits review',async()=>{

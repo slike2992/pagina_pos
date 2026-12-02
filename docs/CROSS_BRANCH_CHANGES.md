@@ -1,5 +1,32 @@
 # Cambios transversales de la web comercial
 
+## 2026-12-01 — Retirar el resumen de un checkout cancelado
+
+- Hallazgo del navegador staging: la cancelación ya completada devuelve
+  `currentOrder:null`, pero la suscripción en memoria todavía puede contener el
+  pago vencido anterior. Mi cuenta ya no presenta esa referencia ni ofrece
+  «Generar nuevo enlace»/continuar el pago retirado. También descarta metadatos
+  no confirmados que correspondan a otra referencia que la orden actual.
+- El render usa la vista vigente con las guardas existentes de sesión, tenant
+  y generación; no modifica el DTO de suscripción ni calcula elegibilidad nueva.
+  Muestra «Contratar» con el nombre elegido y conserva el flujo contractual y el
+  POST autorizado por revisión. Consulta de pago durante cancelación pendiente,
+  evidencia aprobada/cumplida y órdenes legadas vigentes permanecen disponibles.
+- Consumidores: controlador trial-purchase y render de Mi cuenta. Sin cambios
+  de API, permisos, SQL, configuración, POS, importes ni fechas de prueba.
+  Conserva el marcador `data-trial-self-service="reference-api"` y las features
+  ya requeridas; no introduce otra capacidad de runtime ni despliega el arreglo.
+- Node24.22.3:436 pruebas focales aprobadas. Tres regresiones reproducían el fallo
+  antes del cambio: cancelar pago vencido/rechazado/pendiente, elegir Profesional
+  manteniendo Básico y sus fechas, refrescar sin resucitar el enlace y pasar al
+  contrato/checkout nuevo sólo tras una acción explícita. Otros casos conservan
+  pagos aprobados/cumplidos y evitan reanudar otra referencia. Evidencia simulada,
+  sin navegador, aceptación contractual, cobro real ni cambios de servidor aquí.
+  Suite staging completa1017/1017, Astro check100 archivos sin incidencias y
+  build staging38 páginas aprobados con el perfil existente.
+- Rama acotada desde9ace; fetch/revisión de ancestry y CROSS antes de editar.
+  Paquetes anteriores y logs sin seguimiento se conservan fuera del commit.
+
 ## 2026-12-01 — Verificación explícita de cancelación por referencia
 
 - Mi cuenta consume los campos opcionales `cancellation.verificationAvailable`

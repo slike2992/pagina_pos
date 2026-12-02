@@ -1,5 +1,12 @@
 # Cripton — web comercial y portal de acceso
 
+Resumen de pago tras completar cancelación (1/dic): Mi cuenta contrasta el pago
+guardado en la suscripción con la orden actual de trial-purchase. Si la vista
+vigente retira una orden no confirmada, deja de ofrecer su referencia/enlace y
+muestra «Contratar» con el plan elegido. Se conserva la consulta durante una
+cancelación pendiente y la evidencia de pagos aprobados/cumplidos. El cambio es
+sólo de presentación; fechas, contrato, permisos y POST de checkout se mantienen.
+
 Verificación explícita de cancelación (1/dic, pendiente de integración): los campos
 opcionales `cancellation.verificationAvailable` y `recheckAt` permiten mostrar
 «Verificar y cancelar» y la fecha en Colombia. El diálogo explica que el servidor
