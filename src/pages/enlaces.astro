@@ -1,0 +1,162 @@
+---
+import "../styles/base.css";
+import SeoHead from "../components/SeoHead.astro";
+import { whatsappNumber } from "../content/contact";
+
+const socialProfiles = [
+  { label: "TikTok", handle: "@cripton.colombia", href: "https://www.tiktok.com/@cripton.colombia" },
+];
+---
+<!doctype html>
+<html lang="es-CO">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <SeoHead
+      title="Enlaces de Cripton POS"
+      description="Conoce el software POS de Cripton, compara sus planes y encuentra nuestros canales oficiales."
+      noindex
+    />
+    <meta name="theme-color" content="#051828" />
+    <link rel="icon" type="image/svg+xml" href="/brand/v1.0/favicon.svg" />
+  </head>
+  <body>
+    <main class="hub" aria-labelledby="hub-title">
+      <header class="intro">
+        <img
+          class="logo"
+          src="/brand/v1.0/cripton_horizontal_reverso_v1.0.svg"
+          alt=""
+          width="1517"
+          height="409"
+        />
+        <h1 id="hub-title">Conoce Cripton POS</h1>
+        <p>Ventas, caja e inventario para comercios en Colombia.</p>
+      </header>
+
+      <div class="panel">
+        <nav aria-label="Cripton POS y contacto">
+          <ul class="link-list">
+            <li>
+              <a class="tile tile-primary" href="/">
+                <span><strong>Ir a la web de Cripton</strong><small>Conoce cómo funciona el POS</small></span>
+                <span class="arrow" aria-hidden="true">→</span>
+              </a>
+            </li>
+            <li>
+              <a class="tile" href="/registro/">
+                <span><strong>Prueba gratis 15 días</strong><small>Elige tu plan y empieza sin tarjeta</small></span>
+                <span class="arrow" aria-hidden="true">→</span>
+              </a>
+            </li>
+            <li>
+              <a class="tile" href="/#planes">
+                <span><strong>Comparar planes</strong><small>Precios y funciones del POS</small></span>
+                <span class="arrow" aria-hidden="true">→</span>
+              </a>
+            </li>
+            <li>
+              <a class="tile" href={`https://wa.me/${whatsappNumber}`}>
+                <span><strong>Escríbenos por WhatsApp</strong><small>Resuelve tus dudas con Cripton</small></span>
+                <span class="arrow" aria-hidden="true">↗</span>
+              </a>
+            </li>
+          </ul>
+        </nav>
+
+        <nav class="social" aria-label="Redes sociales de Cripton">
+          <ul class="link-list">
+            {socialProfiles.map(({ label, handle, href }) => (
+              <li>
+                <a class="tile social-tile" href={href}>
+                  <span><strong>{label}</strong><small>{handle}</small></span>
+                  <span class="arrow" aria-hidden="true">↗</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      </div>
+    </main>
+  </body>
+</html>
+
+<style>
+  body {
+    min-height: 100svh;
+    background: radial-gradient(ellipse at 50% 0, #deeff2 0, var(--paper) 34rem);
+    padding: clamp(14px, 4vw, 42px);
+  }
+
+  .hub {
+    width: min(100%, 510px);
+    margin-inline: auto;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    background: var(--white);
+    box-shadow: var(--shadow);
+  }
+
+  .intro {
+    padding: clamp(26px, 6vw, 48px) clamp(16px, 5vw, 36px) clamp(24px, 5vw, 36px);
+    border-radius: 23px 23px 0 0;
+    background:
+      radial-gradient(ellipse at 95% 0%, #0b4c59 0, transparent 67%),
+      var(--ink);
+    color: var(--white);
+    text-align: center;
+  }
+
+  .logo {
+    display: block;
+    width: min(58%, 178px);
+    height: auto;
+    margin: 0 auto 20px;
+  }
+
+  .intro h1 {
+    margin: 0;
+    font-size: clamp(1.75rem, 6vw, 2.45rem);
+    line-height: 1.1;
+  }
+
+  .intro p {
+    max-width: 35ch;
+    margin: 8px auto 0;
+    color: #cee3ea;
+    font-size: .95rem;
+    line-height: 1.45;
+  }
+
+  .panel { padding: clamp(14px, 4vw, 24px); }
+  .link-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+
+  .tile {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    min-height: 58px;
+    padding: 8px 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: var(--ink);
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    text-decoration: none;
+    transition: background-color .16s ease, border-color .16s ease;
+  }
+
+  .tile:hover { border-color: var(--green-2); background-color: var(--mint); }
+  .tile strong { display: block; font-weight: 750; }
+  .tile small { display: block; margin-top: 3px; color: var(--muted); font-size: .8rem; }
+  .arrow { color: var(--green-2); font-size: 1.25rem; line-height: 1; }
+
+  .tile-primary { border-color: transparent; background: var(--ink); color: var(--white); }
+  .tile-primary:hover { border-color: transparent; background: var(--green-2); }
+  .tile-primary small { color: #e0f1f4; }
+  .tile-primary .arrow { color: var(--gold); }
+
+  .social { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .social-tile { min-height: 52px; background: var(--paper); }
+</style>
