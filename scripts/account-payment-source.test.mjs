@@ -168,7 +168,8 @@ async function account(options = {}) {
   }
   const selectors = ['#login-form', '.status', '#tenant-field', '#tenant', '.account-panel', '.account-status',
     "[data-section='trial-purchase']", '#trial-purchase-plan', "[data-action='choose-trial-plan']", "[data-action='refresh-trial-purchase']",
-    ...['trial-plan-name','trial-purchase-choice','trial-purchase-preview','trial-purchase-status','trial-purchase-blocking','trial-purchase-resources','trial-purchase-order'].map(name => `[data-field='${name}']`),
+    '#trial-payment-cancel-dialog', ...['cancel-trial-payment','confirm-cancel-trial-payment','close-cancel-trial-payment'].map(name => `[data-action='${name}']`),
+    ...['trial-plan-name','trial-purchase-choice','trial-purchase-preview','trial-purchase-status','trial-purchase-blocking','trial-purchase-resources','trial-purchase-order','trial-purchase-cancellation','trial-payment-cancel-order'].map(name => `[data-field='${name}']`),
     "[data-section='subscription-trial']", "[data-action='contract-trial']", "[data-action='trial-payment-result']", "[data-action='refresh-trial-payment']", "[data-field='trial-payment']", "[data-field='trial-summary']", "[data-field='trial-guidance']", "[data-field='trial-start']", "[data-field='trial-end']",
     "[data-section='fiscal-onboarding']", "[data-action='configure-fiscal']", "[data-field='fiscal-plan-guidance']", "[data-field='fiscal-setup-steps']",
     "[data-action='open-pos']", "[data-action='cancel']", "[data-action='reactivate']", '#cancel-dialog',
