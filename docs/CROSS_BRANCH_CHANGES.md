@@ -1,5 +1,25 @@
 # Cambios transversales de la web comercial
 
+## 2026-12-01 — Cancelación publicada en producción
+
+- Web productiva inmutable `2da2c5cbb991`, compatible con runtime SaaS
+  `91eee0f46d2d` y Control045 (43/62). No se promovió el POS propio del otro
+  chat; staging conserva su runtime `f6f4601c2e84` y configuración separada.
+- Codex observó el diálogo y la solicitud de cancelación en Mi cuenta real,
+  sin nuevo checkout, preservando plan y fechas de prueba. Control con propietario
+  autenticado muestra la misma solicitud y selector bloqueado; el POS sigue
+  accesible por SSO y su inventario termina de cargar. SQL acredita una solicitud,
+  dos sesiones históricas sin extensión y cero pagos/eventos nuevos.
+- La referencia original aún no está cerrada por Wompi. Vence el
+  2026-12-02 18:21:28 Colombia y sigue necesitando conciliación o confirmación
+  suficiente. No se ofrece generar otro cobro mientras permanezca ese riesgo.
+- HTTPS, CORS y rutas exactas comprobados; Control mantiene restricción de IP
+  y MFA. El árbol de `main` anterior era idéntico a `cfb20aa`; se reconciliaron
+  ambos historiales conservando exactamente el árbol web validado, sin rehacer
+  funcionalidad por los commits squash anteriores. Custodia externa manual y
+  tarea del PC apagada se conservan. Evidencia detallada en el repositorio SaaS:
+  `docs/QA_TRIAL_PAYMENT_CANCELLATION_2026-12-01.md`.
+
 ## 2026-12-01 — Resumen de pago coherente con la cancelación pendiente
 
 - El resumen inferior de Mi cuenta consume el estado de cancelación de la vista
