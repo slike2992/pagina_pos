@@ -1,5 +1,64 @@
 # Cambios transversales de la web comercial
 
+## 2026-12-01 — Retirar el resumen de un checkout cancelado
+
+- Hallazgo del navegador staging: la cancelación ya completada devuelve
+  `currentOrder:null`, pero la suscripción en memoria todavía puede contener el
+  pago vencido anterior. Mi cuenta ya no presenta esa referencia ni ofrece
+  «Generar nuevo enlace»/continuar el pago retirado. También descarta metadatos
+  no confirmados que correspondan a otra referencia que la orden actual.
+- El render usa la vista vigente con las guardas existentes de sesión, tenant
+  y generación; no modifica el DTO de suscripción ni calcula elegibilidad nueva.
+  Muestra «Contratar» con el nombre elegido y conserva el flujo contractual y el
+  POST autorizado por revisión. Consulta de pago durante cancelación pendiente,
+  evidencia aprobada/cumplida y órdenes legadas vigentes permanecen disponibles.
+- Consumidores: controlador trial-purchase y render de Mi cuenta. Sin cambios
+  de API, permisos, SQL, configuración, POS, importes ni fechas de prueba.
+  Conserva el marcador `data-trial-self-service="reference-api"` y las features
+  ya requeridas; no introduce otra capacidad de runtime ni despliega el arreglo.
+- Node24.22.3:436 pruebas focales aprobadas. Tres regresiones reproducían el fallo
+  antes del cambio: cancelar pago vencido/rechazado/pendiente, elegir Profesional
+  manteniendo Básico y sus fechas, refrescar sin resucitar el enlace y pasar al
+  contrato/checkout nuevo sólo tras una acción explícita. Otros casos conservan
+  pagos aprobados/cumplidos y evitan reanudar otra referencia. Evidencia simulada,
+  sin navegador, aceptación contractual, cobro real ni cambios de servidor aquí.
+  Suite staging completa1017/1017, Astro check100 archivos sin incidencias y
+  build staging38 páginas aprobados con el perfil existente.
+- Rama acotada desde9ace; fetch/revisión de ancestry y CROSS antes de editar.
+  Paquetes anteriores y logs sin seguimiento se conservan fuera del commit.
+
+## 2026-12-01 — Verificación explícita de cancelación por referencia
+
+- Mi cuenta consume los campos opcionales `cancellation.verificationAvailable`
+  (booleano) y `recheckAt` (fecha ISO con zona). Muestra la fecha recibida en hora
+  Colombia y ofrece «Verificar y cancelar» sólo cuando el servidor lo permite.
+  No calcula la ventana del proveedor ni deduce disponibilidad por el tiempo
+  transcurrido. Las fechas y tipos inválidos bloquean la acción.
+- El diálogo explica la consulta GET de Wompi realizada por el servidor dentro
+  del POST explícito de cancelación. Conserva orden/revisión, clave idempotente,
+  guards de sesión/tenant/generación e invalidación del contrato/checkout. No
+  acepta términos, inicia cobros, genera enlaces ni promete cancelación inmediata.
+  Actualizar sólo reconsulta; no hay worker, polling o replay automático en la web.
+- El bloque de cancelación incluye el marcador HTML fijo
+  `data-trial-self-service="reference-api"`. `contracts/api-features.json` añade
+  `subscriptions.trial-payment-self-service.v1`, conservando todas las capacidades
+  anteriores. Consumidores: API de trial-purchase/cancel-payment y empaquetador/
+  publicador SaaS, que debe exigir esa capacidad al detectar el marcador. El padre
+  integra el runtime y su gate por separado; este commit no publica la web.
+- Compatibilidad: si la API omite ambos campos se conserva la cancelación legada,
+  incluido `review_required.canRequest:true`. La cancelación pendiente mantiene
+  checkout bloqueado y el mensaje API se presenta una vez. La lectura compatible
+  no sustituye la exigencia de runtime al publicar esta nueva web. Sin cambios
+  SQL, configuración, POS ni fechas de prueba.
+- Validación Node24.22.3:430/430 pruebas focales de cuenta/contratos/soporte,
+  incluidas parse/render/acción, campos inválidos, permisos, confirmaciones
+  obsoletas, refresh sin replay e idempotencia. Astro check100 archivos sin
+  incidencias, build local20 páginas y marcador comprobado en el HTML generado.
+  Evidencia DOM/HTTP simulada; sin navegador, proveedor real, aceptación o deploy.
+- Sync web: fetch de origin y revisión de ancestry/CROSS, sin commits entrantes
+  desde `origin/develop`99d6643. Este repositorio no tiene `sync:check` ni checker
+  común instalado. Los logs sin seguimiento de `artifacts/` quedan fuera del commit.
+
 ## 2026-12-01 — Cancelación publicada en producción
 
 - Web productiva inmutable `2da2c5cbb991`, compatible con runtime SaaS
