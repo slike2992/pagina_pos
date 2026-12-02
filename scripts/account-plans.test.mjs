@@ -1214,7 +1214,7 @@ test(`trial payment presentation suppresses ${paymentStatus} retry during ${stat
     const action=h.get("[data-action='contract-trial']"),detail=h.get("[data-field='trial-payment']");
     assert.equal(action.hidden,true);assert.equal(action.disabled,true);
     assert.doesNotMatch(`${action.textContent} ${detail.textContent}`,/Generar nuevo enlace|Reintentar pago|Continuar pago|Puedes preparar otro|volver a Wompi|puedes continuar/);
-    assert.match(detail.textContent,state === 'review_required'?/cancelación.*revisión de soporte/:/cancelación.*espera de vencimiento/);
+    assert.equal(detail.textContent,'La cancelación del intento está pendiente. Consulta el detalle en «Plan que vas a contratar».');
     assert.match(detail.textContent,/Plan que vas a contratar/);
     const displayed=['trial-payment','trial-purchase-cancellation','trial-purchase-blocking','trial-purchase-status']
       .map(name=>h.get(`[data-field='${name}']`).textContent).join('\n');
@@ -1258,7 +1258,7 @@ test('trial payment presentation clears pending cancellation on a verified legac
 test('trial payment presentation without payment metadata still hides contracting while cancellation awaits review',async()=>{
   const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(cancellablePurchase(model,{cancellation:cancellation('review_required')}))});
   await h.login();assert.equal(h.get("[data-action='contract-trial']").hidden,true);
-  assert.match(h.get("[data-field='trial-payment']").textContent,/cancelación.*revisión de soporte/);
+  assert.equal(h.get("[data-field='trial-payment']").textContent,'La cancelación del intento está pendiente. Consulta el detalle en «Plan que vas a contratar».');
   assert.equal(h.get("[data-action='trial-payment-result']").hidden,true);
   assert.equal(h.get("[data-action='trial-payment-result']").getAttribute('href'),null);
   assert.equal(h.get("[data-action='refresh-trial-purchase']").disabled,false);
@@ -1275,6 +1275,7 @@ for(const canRequest of [true,false]) test(`review_required keeps checkout block
   const cancel=h.get("[data-action='cancel-trial-payment']"),checkout=h.get("[data-action='contract-trial']");
   assert.equal(cancel.hidden,!canRequest);assert.equal(cancel.disabled,!canRequest);
   assert.equal(checkout.hidden,true);assert.equal(checkout.disabled,true);
+  assert.equal(h.get("[data-field='trial-payment']").textContent,'La cancelación del intento está pendiente. Consulta el detalle en «Plan que vas a contratar».');
   assert.equal(cancellationCalls(h).length,0,'GET only offers another explicit cancellation; it cannot close it');
   await h.click('contract-trial');await h.click('cancel-trial-payment');
   assert.equal(h.get('#trial-payment-cancel-dialog').open,canRequest);

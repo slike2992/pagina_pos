@@ -51,9 +51,7 @@ export function readSubscriptionTrial(value: unknown): SubscriptionTrial | null 
 export function trialPaymentPresentation(payment?: TrialPayment | null, pendingCancellation?: "waiting_expiry" | "review_required" | null) {
   const resultHref = payment ? `/pago/resultado/?checkoutSessionId=${encodeURIComponent(payment.checkoutSessionId)}` : null;
   if (pendingCancellation) return { label: "Cancelación del intento pendiente",
-    detail: pendingCancellation === "review_required"
-      ? "La cancelación requiere revisión de soporte. Consulta el detalle en «Plan que vas a contratar»."
-      : "La cancelación está en espera de vencimiento. Consulta el detalle en «Plan que vas a contratar».", resultHref };
+    detail: "La cancelación del intento está pendiente. Consulta el detalle en «Plan que vas a contratar».", resultHref };
   if (!payment) return { label: "Contratar plan", detail: "", resultHref: null };
   if (payment.status === "declined") return { label: "Reintentar pago en Wompi",
     detail: `El intento de pago ${payment.reference} no se completó. Puedes volver a Wompi y elegir Nequi u otro medio. Antes de abrirlo, el servidor comprobará que no haya otro pago pendiente o aprobado.`, resultHref };
