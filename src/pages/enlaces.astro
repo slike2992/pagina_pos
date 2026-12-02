@@ -1,14 +1,21 @@
 ---
 import "../styles/base.css";
+import FacebookIcon from "../assets/social/facebook.svg";
+import InstagramIcon from "../assets/social/instagram.svg";
+import TikTokIcon from "../assets/social/tiktok.svg";
+import XIcon from "../assets/social/x.svg";
+import YouTubeIcon from "../assets/social/youtube.svg";
+import WhatsAppIcon from "../assets/whatsapp.svg";
 import SeoHead from "../components/SeoHead.astro";
 import { whatsappNumber } from "../content/contact";
 
+// Social SVGs: https://github.com/simple-icons/simple-icons/tree/94f1d4f0b5290f62551268b1283b5a120c135763/icons
 const socialProfiles = [
-  { label: "TikTok", handle: "@cripton.colombia", href: "https://www.tiktok.com/@cripton.colombia" },
-  { label: "Instagram", handle: "@cripton.colombia", href: "https://www.instagram.com/cripton.colombia/" },
-  { label: "YouTube", handle: "@cripton.colombia", href: "https://www.youtube.com/@cripton.colombia" },
-  { label: "Facebook", handle: "@cripton.col", href: "https://www.facebook.com/cripton.col/" },
-  { label: "X", handle: "@criptoncolombia", href: "https://x.com/criptoncolombia" },
+  { label: "TikTok", href: "https://www.tiktok.com/@cripton.colombia", Icon: TikTokIcon },
+  { label: "Instagram", href: "https://www.instagram.com/cripton.colombia/", Icon: InstagramIcon },
+  { label: "YouTube", href: "https://www.youtube.com/@cripton.colombia", Icon: YouTubeIcon },
+  { label: "Facebook", href: "https://www.facebook.com/cripton.col/", Icon: FacebookIcon },
+  { label: "X", href: "https://x.com/criptoncolombia", Icon: XIcon },
 ];
 ---
 <!doctype html>
@@ -43,6 +50,17 @@ const socialProfiles = [
         </picture>
         <h1 id="hub-title">El POS para tu comercio</h1>
         <p>Ventas, caja e inventario para comercios en Colombia.</p>
+        <nav aria-label="Redes sociales de Cripton">
+          <ul class="social-links">
+            {socialProfiles.map(({ label, href, Icon }) => (
+              <li>
+                <a class="social-link" href={href} aria-label={`Cripton en ${label}`} title={label}>
+                  <Icon width={22} height={22} fill="currentColor" aria-hidden="true" focusable="false" />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </header>
 
       <div class="panel">
@@ -69,23 +87,9 @@ const socialProfiles = [
             <li class="wide-link">
               <a class="tile tile-contact" href={`https://wa.me/${whatsappNumber}`}>
                 <span><strong>Escríbenos por WhatsApp</strong><small>Resuelve tus dudas con Cripton</small></span>
-                <span class="arrow" aria-hidden="true">↗</span>
+                <WhatsAppIcon class="contact-icon" width={22} height={22} fill="currentColor" aria-hidden="true" focusable="false" />
               </a>
             </li>
-          </ul>
-        </nav>
-
-        <nav class="social" aria-labelledby="social-title">
-          <h2 id="social-title">Redes sociales</h2>
-          <ul class="link-list">
-            {socialProfiles.map(({ label, handle, href }) => (
-              <li>
-                <a class="tile social-tile" href={href}>
-                  <span><strong>{label}</strong><small>{handle}</small></span>
-                  <span class="arrow" aria-hidden="true">↗</span>
-                </a>
-              </li>
-            ))}
           </ul>
         </nav>
       </div>
@@ -175,16 +179,36 @@ const socialProfiles = [
   .tile-primary .arrow { color: var(--gold); }
 
   .tile-contact { background: var(--mint); }
-  .social { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
-  .social h2 { margin: 0 0 10px; font-size: 1rem; }
-  .social-tile { min-height: 52px; background: var(--paper); }
+  .contact-icon { color: var(--green-2); }
+
+  .social-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin: 16px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .social-link {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    color: var(--green-2);
+  }
+
+  .social-link:hover { border-color: var(--green-2); background: var(--mint); }
 
   @media (max-width: 319px) {
     .brand-mark { width: min(100%, 152px); }
   }
 
   @media (min-width: 375px) {
-    .product-links, .social .link-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .wide-link, .social li:first-child { grid-column: 1 / -1; }
+    .product-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .wide-link { grid-column: 1 / -1; }
   }
 </style>
