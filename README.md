@@ -1,5 +1,22 @@
 # Cripton — web comercial y portal de acceso
 
+Resumen de pago tras completar cancelación (1/dic): Mi cuenta contrasta el pago
+guardado en la suscripción con la orden actual de trial-purchase. Si la vista
+vigente retira una orden no confirmada, deja de ofrecer su referencia/enlace y
+muestra «Contratar» con el plan elegido. Se conserva la consulta durante una
+cancelación pendiente y la evidencia de pagos aprobados/cumplidos. El cambio es
+sólo de presentación; fechas, contrato, permisos y POST de checkout se mantienen.
+
+Verificación explícita de cancelación (1/dic, pendiente de integración): los campos
+opcionales `cancellation.verificationAvailable` y `recheckAt` permiten mostrar
+«Verificar y cancelar» y la fecha en Colombia. El diálogo explica que el servidor
+consulta Wompi por GET y sólo cierra si no hay pagos ni operaciones en curso; no
+acepta términos, cobra ni prepara otro enlace. Antes de la fecha se consulta el
+estado con Actualizar, sin timers ni reintentos automáticos. Las respuestas sin
+esos campos mantienen el flujo anterior. El contrato de publicación exige además
+`subscriptions.trial-payment-self-service.v1`; la API compatible debe preceder a
+esta web. Sin publicación, navegador ni prueba de proveedor en este cambio.
+
 Corrección del resumen de pago tras solicitar cancelación (1/dic): mientras
 trial-purchase indique waiting_expiry/review_required, el resumen inferior muestra
 la cancelación pendiente y remite a «Plan que vas a contratar». Oculta el

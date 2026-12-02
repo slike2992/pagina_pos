@@ -7,6 +7,7 @@ export type TrialPurchaseChoice = Readonly<{
 export type TrialPurchaseCancellation = Readonly<{
   state: "available" | "waiting_expiry" | "review_required" | "cancelled";
   canRequest: boolean; requestedAt: string | null; safeAfter: string | null; message: string;
+  verificationAvailable?: boolean; recheckAt?: string;
 }>;
 export type TrialPurchase = Readonly<{
   subscriptionId: string; trialPlan: { code: string; name: string }; choice: TrialPurchaseChoice;
@@ -43,9 +44,10 @@ const text = (value: unknown, max = 200): value is string => typeof value === "s
 const uuid = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 const instant = (value: unknown): value is string => text(value)
-  && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-  && Number.isFinite(Date.parse(value));
+  && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+  && Number.isFinite(Date.parse(value)) && new Date(value.slice(0, 10)).toISOString().slice(0, 10) === value.slice(0, 10);
 const cancellationPending = (view: TrialPurchase) => ["waiting_expiry", "review_required"].includes(view.cancellation?.state ?? "");
+const verificationConfigured = (view: TrialPurchase) => view.cancellation?.verificationAvailable !== undefined || view.cancellation?.recheckAt !== undefined;
 
 export function readTrialPurchase(value: unknown, context: Pick<TrialPurchaseContext, "subscriptionId" | "trialPlanCode" | "currency" | "billingInterval">): TrialPurchase {
   const row = object(value), trial = object(row.trialPlan), choice = object(row.choice);
@@ -80,9 +82,15 @@ export function readTrialPurchase(value: unknown, context: Pick<TrialPurchaseCon
       || typeof item.canRequest !== "boolean" || !text(item.message, 1000)
       || !(item.requestedAt === null || instant(item.requestedAt))
       || !(item.safeAfter === null || instant(item.safeAfter))
+      || item.verificationAvailable !== undefined && typeof item.verificationAvailable !== "boolean"
+      || item.recheckAt !== undefined && !instant(item.recheckAt)
+      || item.verificationAvailable === true && (!item.canRequest || !["available", "review_required"].includes(item.state as string)
+        || !currentOrder || !["pending_payment", "expired"].includes(currentOrder.status))
       || item.canRequest && (!currentOrder || row.converted)) throw invalid();
     cancellation = { state:item.state as TrialPurchaseCancellation["state"], canRequest:item.canRequest,
-      requestedAt:item.requestedAt as string | null, safeAfter:item.safeAfter as string | null, message:item.message };
+      requestedAt:item.requestedAt as string | null, safeAfter:item.safeAfter as string | null, message:item.message,
+      ...(item.verificationAvailable !== undefined ? {verificationAvailable:item.verificationAvailable as boolean} : {}),
+      ...(item.recheckAt !== undefined ? {recheckAt:item.recheckAt as string} : {}) };
   }
   return { subscriptionId:row.subscriptionId, trialPlan:{code:trial.code as string, name:trial.name},
     choice:{ revision:choice.revision, planCode:choice.planCode as string, planName:choice.planName,
@@ -128,11 +136,17 @@ export function bindTrialPurchase(root: HTMLElement, options: {
   };
   const state = () => owner && current(owner) ? view : null;
   const getChoice = () => state()?.choice ?? null;
+  const getCurrentOrder = () => state()?.currentOrder;
   const getPendingCancellation = () => {
     const cancellation = state()?.cancellation?.state;
     return cancellation === "waiting_expiry" || cancellation === "review_required" ? cancellation : null;
   };
-  const canCancel = () => Boolean(state()?.cancellation?.canRequest && state()?.currentOrder && !state()?.converted);
+  const canCancel = () => {
+    const next = state(), cancellation = next?.cancellation;
+    return Boolean(next && cancellation?.canRequest && next.currentOrder && !next.converted &&
+      (!verificationConfigured(next) || cancellation.verificationAvailable === true &&
+        (!cancellation.recheckAt || Date.parse(cancellation.recheckAt) <= Date.now())));
+  };
   const canCheckout = () => {
     const next = state();
     const pendingCancellation = Boolean(next && cancellationPending(next));
@@ -148,8 +162,9 @@ export function bindTrialPurchase(root: HTMLElement, options: {
     select.disabled = !context || locked || !next?.canSelect || next.converted || !catalog;
     choose.disabled = select.disabled || !catalog?.plans.some(plan => plan.code === draft) || draft === next?.choice.planCode;
     refreshButton.disabled = !context || locked;
-    cancelButton.hidden = !context || !next?.cancellation?.canRequest;
+    cancelButton.hidden = !context || !canCancel();
     cancelButton.disabled = locked || !canCancel();
+    cancelButton.textContent = next?.cancellation?.verificationAvailable === true ? "Verificar y cancelar" : "Cancelar intento de pago";
     confirmCancel.disabled = locked || !canCancel();
     if (confirmation && (!current(confirmation.context, confirmation.version) || !canCancel()
       || next?.currentOrder?.orderId !== confirmation.orderId || next.choice.revision !== confirmation.revision)) {
@@ -188,9 +203,10 @@ export function bindTrialPurchase(root: HTMLElement, options: {
     const cancellationLabels = {available:"Disponible para solicitar", waiting_expiry:"En espera de vencimiento",
       review_required:"Requiere revisión", cancelled:"Cancelación registrada"};
     get("[data-field='trial-purchase-cancellation']").textContent = cancellation
-      ? `Cancelación del intento: ${cancellationLabels[cancellation.state]}. ${sentence(cancellation.message.trim())}`
+      ? `Cancelación del intento: ${next && verificationConfigured(next) && cancellation.state !== "cancelled" ? "Verificación pendiente" : cancellationLabels[cancellation.state]}. ${sentence(cancellation.message.trim())}`
         + (cancellation.requestedAt ? ` Solicitud registrada: ${orderExpiration(cancellation.requestedAt)}.` : "")
         + (cancellation.safeAfter ? ` Fecha límite: ${orderExpiration(cancellation.safeAfter)}.` : "")
+        + (cancellation.recheckAt ? ` Verificación disponible desde: ${orderExpiration(cancellation.recheckAt)}. Actualiza el estado y confirma la consulta; no se realiza automáticamente.` : "")
       : "";
   };
   const setBusy = (value: boolean) => { busy = value; options.onBusy(value); render(); };
@@ -275,6 +291,12 @@ export function bindTrialPurchase(root: HTMLElement, options: {
     if (!context || busy || options.isBlocked() || !canCancel() || !next?.currentOrder) { render(); return; }
     confirmation = {context, version:generation, orderId:next.currentOrder.orderId, revision:next.choice.revision};
     get("[data-field='trial-payment-cancel-order']").textContent = `Orden ${next.currentOrder.reference} · ${next.choice.planName}`;
+    const verifying = next.cancellation?.verificationAvailable === true;
+    get("#trial-payment-cancel-title").textContent = verifying ? "Verificar y cancelar" : "Cancelar intento de pago";
+    get("#trial-payment-cancel-copy").textContent = verifying
+      ? "Al confirmar, el servidor consultará Wompi por GET y sólo cerrará este intento si comprueba que no hay pagos ni transacciones en curso. Esta acción no acepta términos ni inicia un nuevo cobro o enlace. No pagues un plan equivocado."
+      : "Solicitarás cancelar este intento. Esta acción no acepta términos ni ordena un cobro, y no confirma la revocación inmediata del enlace ni la ausencia de pago. No pagues un plan equivocado.";
+    confirmCancel.textContent = verifying ? "Verificar y cancelar" : "Solicitar cancelación";
     if (!cancelDialog.open) cancelDialog.showModal();
   });
   get("[data-action='close-cancel-trial-payment']").addEventListener("click", () => { confirmation = null; cancelDialog.close(); });
@@ -290,7 +312,9 @@ export function bindTrialPurchase(root: HTMLElement, options: {
     if (!key) { key = options.createKey(); cancellationKeys.set(body, key); }
     confirmation = null; cancelDialog.close(); owner = context;
     options.onInvalidate("cancel-payment"); setBusy(true);
-    status.textContent = "Solicitando la cancelación del intento de pago. Espera la comprobación del servidor…";
+    status.textContent = previous.cancellation?.verificationAvailable === true
+      ? "Consultando Wompi para verificar si puede cancelarse el intento. No se inicia un nuevo cobro…"
+      : "Solicitando la cancelación del intento de pago. Espera la comprobación del servidor…";
     let reload = false;
     try {
       const next = await request(context, version, {method:"POST", headers:{"content-type":"application/json", "idempotency-key":key}, body}, "/cancel-payment");
@@ -308,5 +332,5 @@ export function bindTrialPurchase(root: HTMLElement, options: {
   choose.addEventListener("click", save);
   refreshButton.addEventListener("click", () => refresh(true));
   section.hidden = true;
-  return {reset, refresh, render, getChoice, getPendingCancellation, canCheckout};
+  return {reset, refresh, render, getChoice, getCurrentOrder, getPendingCancellation, canCheckout};
 }

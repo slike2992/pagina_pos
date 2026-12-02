@@ -54,7 +54,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           <p data-field="trial-purchase-blocking" role="status" aria-live="polite"></p>
           <ul data-field="trial-purchase-resources" aria-label="Uso y capacidades del plan elegido"></ul>
           <p data-field="trial-purchase-order"></p>
-          <p data-field="trial-purchase-cancellation" role="status" aria-live="polite"></p>
+          <p data-field="trial-purchase-cancellation" data-trial-self-service="reference-api" role="status" aria-live="polite"></p>
           <p>Las excepciones autorizadas en Control se comprueban al actualizar. Elegir un plan no elimina datos ni cancela el intento anterior. No pagues un plan equivocado. Al preparar el checkout, el POS reserva la capacidad del destino durante el pago para evitar que se exceda.</p>
         </section>
         <p data-field="trial-payment" role="status" aria-live="polite" hidden></p>
@@ -429,10 +429,20 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         : trial.status === "active" ? "Puedes contratar ahora, sin esperar al vencimiento. Si pagas durante la prueba conservas el tiempo gratis restante. La prueba no se cobra ni renueva automáticamente."
         : "La prueba no se cobra ni renueva automáticamente. Para continuar, contrata el plan de esta empresa mediante el pago seguro.";
       const pendingTrialCancellation = trialPurchase.getPendingCancellation();
+      const currentTrialOrder = trialPurchase.getCurrentOrder();
+      const previousTrialPayment = trial?.payment;
+      // Subscription metadata can outlive a cancelled order. Only a current,
+      // scoped purchase snapshot may retire its unpaid checkout presentation.
+      const retiredTrialPayment = !pendingTrialCancellation && currentTrialOrder !== undefined
+        && (!currentTrialOrder || currentTrialOrder.reference !== previousTrialPayment?.reference)
+        && previousTrialPayment && ["pending", "declined", "expired", "cancelled"].includes(previousTrialPayment.status);
+      const displayedTrialPayment = retiredTrialPayment ? null : previousTrialPayment;
       trialContract.hidden = !trial || !hasOpenTrial() || !trial.canConvert || !accountLogin || Boolean(pendingTrialCancellation)
         || !["owner", "admin", "billing"].includes(accountLogin.tenant.role);
-      const paymentView = trialPaymentPresentation(trial?.payment, pendingTrialCancellation);
-      trialContract.textContent = paymentView.label;
+      const paymentView = trialPaymentPresentation(displayedTrialPayment, pendingTrialCancellation);
+      const purchaseChoice = trialPurchase.getChoice();
+      trialContract.textContent = !pendingTrialCancellation && !displayedTrialPayment && purchaseChoice
+        ? `Contratar ${purchaseChoice.planName}` : paymentView.label;
       const trialPaymentConfirmed = trial?.payment?.status === "approved" || trial?.payment?.status === "fulfilled";
       trialContract.disabled = trialContract.hidden || trialPaymentConfirmed || subscriptionRefreshing || planBusy || renewalBusy || paymentSourceBusy
         || posBusy || recoveryBusy || trialPurchaseBusy || !trialPurchase.canCheckout();
@@ -441,7 +451,7 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
       trialPaymentResult.hidden = !trial || !paymentView.resultHref || !accountLogin || !["owner", "admin", "billing"].includes(accountLogin.tenant.role);
       if (!trialPaymentResult.hidden) trialPaymentResult.href = paymentView.resultHref!;
       else trialPaymentResult.removeAttribute("href");
-      trialPaymentRefresh.hidden = !trial || !trial.payment;
+      trialPaymentRefresh.hidden = !trial || !displayedTrialPayment;
       trialPaymentRefresh.disabled = subscriptionRefreshing || planBusy || recoveryBusy || renewalBusy || paymentSourceBusy || posBusy;
       const publishedPlan = planCatalog?.plans.find(plan => plan.code === currentSubscription?.plan.code);
       const fiscalVisible = Boolean(accountLogin && publishedPlan && ["owner", "admin", "billing"].includes(accountLogin.tenant.role));
