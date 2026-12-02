@@ -1263,3 +1263,30 @@ test('trial payment presentation without payment metadata still hides contractin
   assert.equal(h.get("[data-action='trial-payment-result']").getAttribute('href'),null);
   assert.equal(h.get("[data-action='refresh-trial-purchase']").disabled,false);
 });
+
+for(const canRequest of [true,false]) test(`review_required keeps checkout blocked and permits explicit cancellation only with server canRequest=${canRequest}`,async()=>{
+  const currentOrder={orderId:trialReceipt().orderId,reference:'QA-EXPIRED-REVIEW',status:'expired',expiresAt:'2000-01-01T00:00:00Z'};
+  const h=browser({subscription:{...trialSubscription(),trial:{...trial(),payment:payment('expired')}},
+    trialPurchase:(_call,model)=>reply(cancellablePurchase(model,{currentOrder,canCheckout:true,
+      cancellation:cancellation('review_required',{canRequest})})),
+    cancelTrialPayment:(_call,model)=>reply(cancellablePurchase(model,{currentOrder,canSelect:true,canCheckout:true,
+      cancellation:cancellation('cancelled',{canRequest:false})}))});
+  await h.login();await h.click('refresh-trial-purchase');
+  const cancel=h.get("[data-action='cancel-trial-payment']"),checkout=h.get("[data-action='contract-trial']");
+  assert.equal(cancel.hidden,!canRequest);assert.equal(cancel.disabled,!canRequest);
+  assert.equal(checkout.hidden,true);assert.equal(checkout.disabled,true);
+  assert.equal(cancellationCalls(h).length,0,'GET only offers another explicit cancellation; it cannot close it');
+  await h.click('contract-trial');await h.click('cancel-trial-payment');
+  assert.equal(h.get('#trial-payment-cancel-dialog').open,canRequest);
+  assert.equal(cancellationCalls(h).length,0,'opening confirmation cannot close the cancellation');
+  assert.equal(checkout.disabled,true);
+  await h.click('confirm-cancel-trial-payment');
+  assert.equal(cancellationCalls(h).length,canRequest?1:0);
+  if(canRequest) {
+    assert.deepEqual(JSON.parse(cancellationCalls(h)[0].body),{expectedOrderId:currentOrder.orderId,expectedRevision:0});
+    assert.equal(checkout.hidden,false);assert.equal(checkout.disabled,false);
+  } else {
+    assert.equal(checkout.hidden,true);assert.equal(checkout.disabled,true);
+  }
+  assert.equal(h.calls.some(call=>call.url.endsWith('/trial-checkout')),false);assert.equal(h.navigations.length,0);
+});
