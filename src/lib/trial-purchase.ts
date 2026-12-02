@@ -128,6 +128,10 @@ export function bindTrialPurchase(root: HTMLElement, options: {
   };
   const state = () => owner && current(owner) ? view : null;
   const getChoice = () => state()?.choice ?? null;
+  const getPendingCancellation = () => {
+    const cancellation = state()?.cancellation?.state;
+    return cancellation === "waiting_expiry" || cancellation === "review_required" ? cancellation : null;
+  };
   const canCancel = () => Boolean(state()?.cancellation?.canRequest && state()?.currentOrder && !state()?.converted);
   const canCheckout = () => {
     const next = state();
@@ -304,5 +308,5 @@ export function bindTrialPurchase(root: HTMLElement, options: {
   choose.addEventListener("click", save);
   refreshButton.addEventListener("click", () => refresh(true));
   section.hidden = true;
-  return {reset, refresh, render, getChoice, canCheckout};
+  return {reset, refresh, render, getChoice, getPendingCancellation, canCheckout};
 }

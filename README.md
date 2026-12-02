@@ -1,5 +1,13 @@
 # Cripton — web comercial y portal de acceso
 
+Corrección del resumen de pago tras solicitar cancelación (1/dic): mientras
+trial-purchase indique waiting_expiry/review_required, el resumen inferior muestra
+la cancelación pendiente y remite a «Plan que vas a contratar». Oculta el
+botón para reintentar/continuar/generar otro enlace, conserva «Consultar este pago»
+y actualizar, y no repite el mensaje de cancelación de la API. Si el campo opcional
+no existe, mantiene la presentación anterior. Node24.22.3:547 pruebas enfocadas,
+Astro check sin incidencias y build staging38 páginas. Sin navegador ni deploy.
+
 Cancelación explícita del intento de pago durante la prueba (1/dic, sólo web):
 Mi cuenta muestra «Cancelar intento de pago» dentro de la selección de plan sólo
 si `cancellation.canRequest` lo autoriza. Confirma la orden/revisión en un diálogo

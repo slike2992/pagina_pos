@@ -1,5 +1,41 @@
 # Cambios transversales de la web comercial
 
+## 2026-12-01 — Resumen de pago coherente con la cancelación pendiente
+
+- El resumen inferior de Mi cuenta consume el estado de cancelación de la vista
+  trial-purchase vigente, con las mismas guardas de identidad/sesión/generación.
+  waiting_expiry/review_required sustituyen la oferta de reintentar/continuar o
+  generar otro enlace por una orientación neutral de cancelación pendiente.
+  El botón de checkout se oculta y sigue deshabilitado; Consultar este pago
+  conserva su enlace de sólo lectura y ambas acciones de actualizar se mantienen.
+- El mensaje API permanece una sola vez en la selección de plan. No se promete
+  cancelación inmediata, ausencia de pago o revisión automática. La ausencia del
+  campo opcional conserva la presentación previa; sólo una vista nueva verificada
+  retira la orientación de cancelación. No cambia fechas de prueba, POS, contexto,
+  contratos HTTP, aceptación, idempotencia, permisos, precios ni llamadas de pago.
+- Base280ea1a conservada; fetch y revisión de origin/develop trajeron únicamente
+  su merge b4e0bcb sin diferencia de árbol, incorporado por fast-forward antes de
+  editar. La web sigue sin sync:check/checker común; se aplica su revisión de
+  remotos/ancestry/CROSS. Los logs previos sin seguimiento se conservan aparte.
+- review_required no presupone soporte obligatorio: la API puede permitir
+  canRequest:true tras verificar un fallo genuino. La web conserva ese botón
+  y exige confirmación explícita para enviar otro POST; GET no cierra el intento.
+  Sin evidencia suficiente sigue respetando canRequest:false y checkout bloqueado.
+- Node24.22.3:547/547 pruebas enfocadas de cuenta/contrato/payment-source;
+  las11 nuevas cubren2 estados de cancelación × pago vencido/rechazado/pendiente,
+  legado sin campo opcional, reconsulta que lo retira y ausencia de metadatos de
+  pago. Otras2 prueban revisión con canRequest:true/false y el resumen neutral,
+  sin inferir permisos por fecha vencida. Los casos de cancelación reproducían
+  el fallo antes del arreglo. Verifican
+  consulta/refresh conservados, mensaje único, ausencia de POST/checkout y fechas
+  intactas. Astro check100 archivos sin incidencias, build staging38 páginas y
+  git diff --check aprobado. Logs ignorados
+  `.logs/trial-cancellation-payment-presentation-{red,tests,check,build}.log`.
+  Resumen neutral final: `.logs/trial-cancellation-neutral-presentation-{tests,check,build}.log`.
+  DOM/HTTP simulados; sin navegador, pago, aceptación real o despliegue. El arreglo
+  responde al hallazgo comunicado del navegador de staging; su aceptación
+  desplegada posterior corresponde al integrador.
+
 ## 2026-12-01 — Solicitar cancelación del intento de pago durante la prueba (sólo UI)
 
 - Contrato aditivo opcional de la vista GET/PUT trial-purchase y su nuevo POST:
@@ -29,9 +65,10 @@
   con fecha de solicitud y fecha límite. Se omite blockingReason si repite ese
   mensaje o la cancelación pendiente ya explica el bloqueo. Se retira el aviso
   adicional largo; estado consultado y Actualizar bastan. No se promete revisión
-  automática. review_required depende de soporte y confirmación EXPRESA de Wompi
-  de referencia cerrada sin pagos/transacciones en curso; una pantalla vacía no
-  es esa evidencia. La UI no interpreta esa confirmación ni cierra la revisión.
+  automática. Sin prueba verificable suficiente, la revisión requiere soporte y
+  confirmación EXPRESA de Wompi de referencia cerrada sin pagos/transacciones en
+  curso; una pantalla vacía no es esa evidencia. El servidor puede autorizar otro
+  POST explícito tras un fallo certificado. La UI no deduce ni confirma esa prueba.
 - Se invalida la continuación contractual y la clave/estado del checkout previo
   mediante onInvalidate; una respuesta válida vuelve a consultar el contrato con
   reloadContract, sin aceptar ni continuar checkout. Preserva sesión, empresa,
