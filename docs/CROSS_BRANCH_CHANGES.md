@@ -1,5 +1,34 @@
 # Cambios transversales de la web comercial
 
+## 2026-12-01 — Resumen de pago coherente con la cancelación pendiente
+
+- El resumen inferior de Mi cuenta consume el estado de cancelación de la vista
+  trial-purchase vigente, con las mismas guardas de identidad/sesión/generación.
+  waiting_expiry/review_required sustituyen la oferta de reintentar/continuar o
+  generar otro enlace por una orientación breve de espera/revisión de soporte.
+  El botón de checkout se oculta y sigue deshabilitado; Consultar este pago
+  conserva su enlace de sólo lectura y ambas acciones de actualizar se mantienen.
+- El mensaje API permanece una sola vez en la selección de plan. No se promete
+  cancelación inmediata, ausencia de pago o revisión automática. La ausencia del
+  campo opcional conserva la presentación previa; sólo una vista nueva verificada
+  retira la orientación de cancelación. No cambia fechas de prueba, POS, contexto,
+  contratos HTTP, aceptación, idempotencia, permisos, precios ni llamadas de pago.
+- Base280ea1a conservada; fetch y revisión de origin/develop trajeron únicamente
+  su merge b4e0bcb sin diferencia de árbol, incorporado por fast-forward antes de
+  editar. La web sigue sin sync:check/checker común; se aplica su revisión de
+  remotos/ancestry/CROSS. Los logs previos sin seguimiento se conservan aparte.
+- Node24.22.3:545/545 pruebas enfocadas de cuenta/contrato/payment-source;
+  las11 nuevas cubren2 estados de cancelación × pago vencido/rechazado/pendiente,
+  legado sin campo opcional, reconsulta que lo retira y ausencia de metadatos de
+  pago. Los casos de cancelación reproducían el fallo antes del arreglo. Verifican
+  consulta/refresh conservados, mensaje único, ausencia de POST/checkout y fechas
+  intactas. Astro check100 archivos sin incidencias, build staging38 páginas y
+  git diff --check aprobado. Logs ignorados
+  `.logs/trial-cancellation-payment-presentation-{red,tests,check,build}.log`.
+  DOM/HTTP simulados; sin navegador, pago, aceptación real o despliegue. El arreglo
+  responde al hallazgo comunicado del navegador de staging; su aceptación
+  desplegada posterior corresponde al integrador.
+
 ## 2026-12-01 — Solicitar cancelación del intento de pago durante la prueba (sólo UI)
 
 - Contrato aditivo opcional de la vista GET/PUT trial-purchase y su nuevo POST:

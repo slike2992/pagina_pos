@@ -1203,3 +1203,63 @@ test('web publication contract requires the exact cancellation API feature along
     'subscriptions.paid-plan-contracts.v1','subscriptions.trial-payment-cancellation.v1']);
   assert.equal(new Set(contract.apiFeatures).size,contract.apiFeatures.length);
 });
+
+for(const state of ['waiting_expiry','review_required']) for(const paymentStatus of ['expired','declined','pending'])
+test(`trial payment presentation suppresses ${paymentStatus} retry during ${state} but preserves read-only consultation and refresh`,async()=>{
+  const h=browser({subscription:{...trialSubscription(),trial:{...trial(),payment:payment(paymentStatus)}},
+    trialPurchase:(_call,model)=>reply(cancellablePurchase(model,{canCheckout:true,
+      blockingReason:cancellation(state).message,cancellation:cancellation(state)}))});
+  await h.login();const trialBefore=plain(h.model.trial);
+  const assertPresentation=()=>{
+    const action=h.get("[data-action='contract-trial']"),detail=h.get("[data-field='trial-payment']");
+    assert.equal(action.hidden,true);assert.equal(action.disabled,true);
+    assert.doesNotMatch(`${action.textContent} ${detail.textContent}`,/Generar nuevo enlace|Reintentar pago|Continuar pago|Puedes preparar otro|volver a Wompi|puedes continuar/);
+    assert.match(detail.textContent,state === 'review_required'?/cancelación.*revisión de soporte/:/cancelación.*espera de vencimiento/);
+    assert.match(detail.textContent,/Plan que vas a contratar/);
+    const displayed=['trial-payment','trial-purchase-cancellation','trial-purchase-blocking','trial-purchase-status']
+      .map(name=>h.get(`[data-field='${name}']`).textContent).join('\n');
+    assert.equal(displayed.split(cancellation(state).message).length-1,1);
+    const result=h.get("[data-action='trial-payment-result']");
+    assert.equal(result.hidden,false);assert.equal(result.href,`/pago/resultado/?checkoutSessionId=${trialBefore.payment.checkoutSessionId}`);
+    assert.equal(h.get("[data-action='refresh-trial-payment']").hidden,false);
+    assert.equal(h.get("[data-action='refresh-trial-payment']").disabled,false);
+    assert.equal(h.get("[data-action='refresh-trial-purchase']").disabled,false);
+  };
+  assertPresentation();await h.click('contract-trial');
+  await h.click('refresh-trial-payment');assertPresentation();
+  await h.click('refresh-trial-purchase');assertPresentation();
+  assert.deepEqual(h.model.trial,trialBefore);assert.equal(h.navigations.length,0);
+  assert.equal(h.calls.some(call=>call.url.endsWith('/trial-checkout') || call.url.endsWith('/cancel-payment')),false);
+  assert.equal(h.calls.filter(call=>new URL(call.url).pathname === '/v1/me/subscription').length,2);
+});
+
+for(const [status,label,detail] of [['expired','Generar nuevo enlace de pago',/Puedes preparar otro enlace/],
+  ['declined','Reintentar pago en Wompi',/Puedes volver a Wompi/],['pending','Continuar pago en Wompi',/puedes continuar/]])
+test(`trial payment presentation preserves the legacy ${status} offer when optional cancellation is absent`,async()=>{
+  const h=browser({subscription:{...trialSubscription(),trial:{...trial(),payment:payment(status)}}});await h.login();
+  const action=h.get("[data-action='contract-trial']");assert.equal(action.hidden,false);assert.equal(action.disabled,false);
+  assert.equal(action.textContent,label);assert.match(h.get("[data-field='trial-payment']").textContent,detail);
+  assert.equal(h.get("[data-action='trial-payment-result']").hidden,false);assert.equal(h.navigations.length,0);
+});
+
+test('trial payment presentation clears pending cancellation on a verified legacy refresh without opening checkout',async()=>{
+  let pending=true;
+  const h=browser({subscription:{...trialSubscription(),trial:{...trial(),payment:payment('expired')}},
+    trialPurchase:(_call,model)=>reply(pending?cancellablePurchase(model,{cancellation:cancellation('review_required')}):trialPurchaseFixture(model))});
+  await h.login();assert.equal(h.get("[data-action='contract-trial']").hidden,true);
+  pending=false;await h.click('refresh-trial-purchase');
+  assert.equal(h.get("[data-action='contract-trial']").hidden,false);assert.equal(h.get("[data-action='contract-trial']").disabled,false);
+  assert.equal(h.get("[data-action='contract-trial']").textContent,'Generar nuevo enlace de pago');
+  assert.match(h.get("[data-field='trial-payment']").textContent,/Puedes preparar otro enlace/);
+  assert.equal(h.get("[data-field='trial-purchase-cancellation']").textContent,'');
+  assert.equal(h.calls.some(call=>call.url.endsWith('/trial-checkout')),false);assert.equal(h.navigations.length,0);
+});
+
+test('trial payment presentation without payment metadata still hides contracting while cancellation awaits review',async()=>{
+  const h=browser({subscription:trialSubscription(),trialPurchase:(_call,model)=>reply(cancellablePurchase(model,{cancellation:cancellation('review_required')}))});
+  await h.login();assert.equal(h.get("[data-action='contract-trial']").hidden,true);
+  assert.match(h.get("[data-field='trial-payment']").textContent,/cancelación.*revisión de soporte/);
+  assert.equal(h.get("[data-action='trial-payment-result']").hidden,true);
+  assert.equal(h.get("[data-action='trial-payment-result']").getAttribute('href'),null);
+  assert.equal(h.get("[data-action='refresh-trial-purchase']").disabled,false);
+});

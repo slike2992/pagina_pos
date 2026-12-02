@@ -428,9 +428,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         ? "Consulta las fechas de tu período pagado en la suscripción. La contratación no activa la renovación automática."
         : trial.status === "active" ? "Puedes contratar ahora, sin esperar al vencimiento. Si pagas durante la prueba conservas el tiempo gratis restante. La prueba no se cobra ni renueva automáticamente."
         : "La prueba no se cobra ni renueva automáticamente. Para continuar, contrata el plan de esta empresa mediante el pago seguro.";
-      trialContract.hidden = !trial || !hasOpenTrial() || !trial.canConvert || !accountLogin
+      const pendingTrialCancellation = trialPurchase.getPendingCancellation();
+      trialContract.hidden = !trial || !hasOpenTrial() || !trial.canConvert || !accountLogin || Boolean(pendingTrialCancellation)
         || !["owner", "admin", "billing"].includes(accountLogin.tenant.role);
-      const paymentView = trialPaymentPresentation(trial?.payment);
+      const paymentView = trialPaymentPresentation(trial?.payment, pendingTrialCancellation);
       trialContract.textContent = paymentView.label;
       const trialPaymentConfirmed = trial?.payment?.status === "approved" || trial?.payment?.status === "fulfilled";
       trialContract.disabled = trialContract.hidden || trialPaymentConfirmed || subscriptionRefreshing || planBusy || renewalBusy || paymentSourceBusy
