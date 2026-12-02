@@ -5,6 +5,10 @@ import { whatsappNumber } from "../content/contact";
 
 const socialProfiles = [
   { label: "TikTok", handle: "@cripton.colombia", href: "https://www.tiktok.com/@cripton.colombia" },
+  { label: "Instagram", handle: "@cripton.colombia", href: "https://www.instagram.com/cripton.colombia/" },
+  { label: "YouTube", handle: "@cripton.colombia", href: "https://www.youtube.com/@cripton.colombia" },
+  { label: "Facebook", handle: "@cripton.col", href: "https://www.facebook.com/cripton.col/" },
+  { label: "X", handle: "@criptoncolombia", href: "https://x.com/criptoncolombia" },
 ];
 ---
 <!doctype html>
@@ -25,7 +29,7 @@ const socialProfiles = [
       <header class="intro">
         <img
           class="logo"
-          src="/brand/v1.0/cripton_horizontal_reverso_v1.0.svg"
+          src="/brand/v1.0/cripton_horizontal_color_v1.0.svg"
           alt=""
           width="1517"
           height="409"
@@ -64,7 +68,8 @@ const socialProfiles = [
           </ul>
         </nav>
 
-        <nav class="social" aria-label="Redes sociales de Cripton">
+        <nav class="social" aria-labelledby="social-title">
+          <h2 id="social-title">Redes sociales</h2>
           <ul class="link-list">
             {socialProfiles.map(({ label, handle, href }) => (
               <li>
@@ -109,9 +114,12 @@ const socialProfiles = [
 
   .logo {
     display: block;
-    width: min(58%, 178px);
+    width: min(78%, 202px);
     height: auto;
     margin: 0 auto 20px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--white);
   }
 
   .intro h1 {
@@ -158,5 +166,11 @@ const socialProfiles = [
   .tile-primary .arrow { color: var(--gold); }
 
   .social { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .social h2 { margin: 0 0 8px; font-size: 1rem; }
   .social-tile { min-height: 52px; background: var(--paper); }
+
+  @media (min-width: 375px) {
+    .social .link-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .social-tile { padding-inline: 10px; }
+  }
 </style>
