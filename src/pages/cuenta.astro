@@ -48,12 +48,14 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
           <div class="actions">
             <button class="button secondary" data-action="choose-trial-plan" type="button" disabled>Elegir este plan</button>
             <button class="button secondary" data-action="refresh-trial-purchase" type="button">Actualizar elección y capacidades</button>
+            <button class="button secondary" data-action="cancel-trial-payment" type="button" hidden disabled>Cancelar intento de pago</button>
           </div>
           <p id="trial-purchase-status" data-field="trial-purchase-status" role="status" aria-live="polite"></p>
           <p data-field="trial-purchase-blocking" role="status" aria-live="polite"></p>
           <ul data-field="trial-purchase-resources" aria-label="Uso y capacidades del plan elegido"></ul>
           <p data-field="trial-purchase-order"></p>
-          <p>Las excepciones autorizadas en Control se comprueban al actualizar. No se eliminan datos ni se cancela un enlace de pago desde esta elección. Al preparar el checkout, el POS reserva la capacidad del destino durante el pago para evitar que se exceda.</p>
+          <p data-field="trial-purchase-cancellation" role="status" aria-live="polite"></p>
+          <p>Las excepciones autorizadas en Control se comprueban al actualizar. Elegir un plan no elimina datos ni cancela el intento anterior. No pagues un plan equivocado. Al preparar el checkout, el POS reserva la capacidad del destino durante el pago para evitar que se exceda.</p>
         </section>
         <p data-field="trial-payment" role="status" aria-live="polite" hidden></p>
         <div class="actions">
@@ -148,6 +150,18 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         <button class="text-button" data-action="logout" type="button">Cerrar sesión</button>
       </div>
     </section>
+
+    <dialog id="trial-payment-cancel-dialog" aria-labelledby="trial-payment-cancel-title" aria-describedby="trial-payment-cancel-copy">
+      <form method="dialog">
+        <h2 id="trial-payment-cancel-title">Cancelar intento de pago</h2>
+        <p data-field="trial-payment-cancel-order"></p>
+        <p id="trial-payment-cancel-copy">Solicitarás cancelar este intento. Esta acción no acepta términos ni ordena un cobro, y no confirma la revocación inmediata del enlace ni la ausencia de pago. No pagues un plan equivocado.</p>
+        <div class="actions">
+          <button class="button secondary" data-action="close-cancel-trial-payment" type="button">Volver</button>
+          <button class="button danger" data-action="confirm-cancel-trial-payment" type="button">Solicitar cancelación</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog id="cancel-dialog">
       <form method="dialog">
@@ -414,9 +428,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         ? "Consulta las fechas de tu período pagado en la suscripción. La contratación no activa la renovación automática."
         : trial.status === "active" ? "Puedes contratar ahora, sin esperar al vencimiento. Si pagas durante la prueba conservas el tiempo gratis restante. La prueba no se cobra ni renueva automáticamente."
         : "La prueba no se cobra ni renueva automáticamente. Para continuar, contrata el plan de esta empresa mediante el pago seguro.";
-      trialContract.hidden = !trial || !hasOpenTrial() || !trial.canConvert || !accountLogin
+      const pendingTrialCancellation = trialPurchase.getPendingCancellation();
+      trialContract.hidden = !trial || !hasOpenTrial() || !trial.canConvert || !accountLogin || Boolean(pendingTrialCancellation)
         || !["owner", "admin", "billing"].includes(accountLogin.tenant.role);
-      const paymentView = trialPaymentPresentation(trial?.payment);
+      const paymentView = trialPaymentPresentation(trial?.payment, pendingTrialCancellation);
       trialContract.textContent = paymentView.label;
       const trialPaymentConfirmed = trial?.payment?.status === "approved" || trial?.payment?.status === "fulfilled";
       trialContract.disabled = trialContract.hidden || trialPaymentConfirmed || subscriptionRefreshing || planBusy || renewalBusy || paymentSourceBusy
@@ -628,7 +643,10 @@ const posUrl = import.meta.env.PUBLIC_POS_URL ?? "http://localhost:3002";
         || Boolean(customerContract.isEngaged?.()),
       refreshCatalog: refreshPlanCatalog,
       onUnauthorized: () => resetAccount("La sesión no es válida o expiró. Vuelve a iniciar sesión."),
-      onInvalidate: () => { contractCheckoutContinuation = null; customerContract.reset(); },
+      onInvalidate: reason => {
+        contractCheckoutContinuation = null; customerContract.reset();
+        if (reason === "cancel-payment") { trialCheckoutKey = ""; trialCheckoutChoice = ""; }
+      },
       reloadContract: () => customerContract.refresh(),
       onBusy: busy => { trialPurchaseBusy = busy; renderAccountActions(); },
     });

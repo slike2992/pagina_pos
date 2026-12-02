@@ -1,5 +1,141 @@
 # Cambios transversales de la web comercial
 
+## 2026-12-01 — Cancelación publicada en producción
+
+- Web productiva inmutable `2da2c5cbb991`, compatible con runtime SaaS
+  `91eee0f46d2d` y Control045 (43/62). No se promovió el POS propio del otro
+  chat; staging conserva su runtime `f6f4601c2e84` y configuración separada.
+- Codex observó el diálogo y la solicitud de cancelación en Mi cuenta real,
+  sin nuevo checkout, preservando plan y fechas de prueba. Control con propietario
+  autenticado muestra la misma solicitud y selector bloqueado; el POS sigue
+  accesible por SSO y su inventario termina de cargar. SQL acredita una solicitud,
+  dos sesiones históricas sin extensión y cero pagos/eventos nuevos.
+- La referencia original aún no está cerrada por Wompi. Vence el
+  2026-12-02 18:21:28 Colombia y sigue necesitando conciliación o confirmación
+  suficiente. No se ofrece generar otro cobro mientras permanezca ese riesgo.
+- HTTPS, CORS y rutas exactas comprobados; Control mantiene restricción de IP
+  y MFA. El árbol de `main` anterior era idéntico a `cfb20aa`; se reconciliaron
+  ambos historiales conservando exactamente el árbol web validado, sin rehacer
+  funcionalidad por los commits squash anteriores. Custodia externa manual y
+  tarea del PC apagada se conservan. Evidencia detallada en el repositorio SaaS:
+  `docs/QA_TRIAL_PAYMENT_CANCELLATION_2026-12-01.md`.
+
+## 2026-12-01 — Resumen de pago coherente con la cancelación pendiente
+
+- El resumen inferior de Mi cuenta consume el estado de cancelación de la vista
+  trial-purchase vigente, con las mismas guardas de identidad/sesión/generación.
+  waiting_expiry/review_required sustituyen la oferta de reintentar/continuar o
+  generar otro enlace por una orientación neutral de cancelación pendiente.
+  El botón de checkout se oculta y sigue deshabilitado; Consultar este pago
+  conserva su enlace de sólo lectura y ambas acciones de actualizar se mantienen.
+- El mensaje API permanece una sola vez en la selección de plan. No se promete
+  cancelación inmediata, ausencia de pago o revisión automática. La ausencia del
+  campo opcional conserva la presentación previa; sólo una vista nueva verificada
+  retira la orientación de cancelación. No cambia fechas de prueba, POS, contexto,
+  contratos HTTP, aceptación, idempotencia, permisos, precios ni llamadas de pago.
+- Base280ea1a conservada; fetch y revisión de origin/develop trajeron únicamente
+  su merge b4e0bcb sin diferencia de árbol, incorporado por fast-forward antes de
+  editar. La web sigue sin sync:check/checker común; se aplica su revisión de
+  remotos/ancestry/CROSS. Los logs previos sin seguimiento se conservan aparte.
+- review_required no presupone soporte obligatorio: la API puede permitir
+  canRequest:true tras verificar un fallo genuino. La web conserva ese botón
+  y exige confirmación explícita para enviar otro POST; GET no cierra el intento.
+  Sin evidencia suficiente sigue respetando canRequest:false y checkout bloqueado.
+- Node24.22.3:547/547 pruebas enfocadas de cuenta/contrato/payment-source;
+  las11 nuevas cubren2 estados de cancelación × pago vencido/rechazado/pendiente,
+  legado sin campo opcional, reconsulta que lo retira y ausencia de metadatos de
+  pago. Otras2 prueban revisión con canRequest:true/false y el resumen neutral,
+  sin inferir permisos por fecha vencida. Los casos de cancelación reproducían
+  el fallo antes del arreglo. Verifican
+  consulta/refresh conservados, mensaje único, ausencia de POST/checkout y fechas
+  intactas. Astro check100 archivos sin incidencias, build staging38 páginas y
+  git diff --check aprobado. Logs ignorados
+  `.logs/trial-cancellation-payment-presentation-{red,tests,check,build}.log`.
+  Resumen neutral final: `.logs/trial-cancellation-neutral-presentation-{tests,check,build}.log`.
+  DOM/HTTP simulados; sin navegador, pago, aceptación real o despliegue. El arreglo
+  responde al hallazgo comunicado del navegador de staging; su aceptación
+  desplegada posterior corresponde al integrador.
+
+## 2026-12-01 — Solicitar cancelación del intento de pago durante la prueba (sólo UI)
+
+- Contrato aditivo opcional de la vista GET/PUT trial-purchase y su nuevo POST:
+  `cancellation?: {state:'available'|'waiting_expiry'|'review_required'|'cancelled',
+  canRequest:boolean, requestedAt:string|null, safeAfter:string|null, message:string}`.
+  La ausencia conserva el legado; un campo presente malformado bloquea la vista.
+  Sólo `canRequest:true` muestra «Cancelar intento de pago» en la selección; se
+  exige además orden actual, prueba sin convertir y el contexto comercial vigente.
+- El diálogo nativo reutiliza el patrón y estilos de confirmación de Mi cuenta.
+  Confirmar envía POST `/v1/me/subscription/trial-purchase/cancel-payment` con
+  `{expectedOrderId:currentOrder.orderId, expectedRevision:choice.revision}`.
+  Bearer y opciones privadas existentes; Idempotency-Key por payload en memoria,
+  separado del PUT y conservado para reintentos explícitos del mismo contexto.
+  Responde con la vista TrialPurchase normal; no se implementa API en este repo.
+- Presenta los cuatro estados y message como texto, con requestedAt/safeAfter en
+  America/Bogota (`YYYY-MM-DD HH:mm:ss (hora Colombia)`). La fecha no autoriza un
+  pago. waiting_expiry/review_required fuerzan canCheckout=false aunque el flag
+  recibido fuera true; el resto sigue bajo los permisos/capacidades del servidor.
+  Solicitar no confirma revocación inmediata ni ausencia de pago. La UI indica
+  que no se debe pagar un plan equivocado, tampoco presenta éxito al consultar
+  o guardar una elección que el servidor mantiene con canSelect=false.
+- canCheckout() exige explícitamente !pendingCancellation además del flag
+  canCheckout del servidor y de la normalización defensiva del lector. Dos
+  regresiones verifican waiting_expiry/review_required con canCheckout:true y
+  que sólo una reconsulta explícita habilita la acción tras cambiar el estado.
+- El mensaje autoritativo se muestra una sola vez en el párrafo de cancelación,
+  con fecha de solicitud y fecha límite. Se omite blockingReason si repite ese
+  mensaje o la cancelación pendiente ya explica el bloqueo. Se retira el aviso
+  adicional largo; estado consultado y Actualizar bastan. No se promete revisión
+  automática. Sin prueba verificable suficiente, la revisión requiere soporte y
+  confirmación EXPRESA de Wompi de referencia cerrada sin pagos/transacciones en
+  curso; una pantalla vacía no es esa evidencia. El servidor puede autorizar otro
+  POST explícito tras un fallo certificado. La UI no deduce ni confirma esa prueba.
+- Se invalida la continuación contractual y la clave/estado del checkout previo
+  mediante onInvalidate; una respuesta válida vuelve a consultar el contrato con
+  reloadContract, sin aceptar ni continuar checkout. Preserva sesión, empresa,
+  suscripción y prueba. Mientras opera, excluye duplicados, selección, checkout,
+  SSO y refresh. Un contrato abierto conserva su formulario y bloquea la acción.
+  Generaciones/token/tenant/suscripción/objeto de sesión descartan HTTP, JSON y401
+  tardíos. La confirmación también corresponde a su orden y revisión originales.
+- Incertidumbre,409 o respuesta inválida requieren actualizar antes de reintentar;
+  no se repite ni regenera automáticamente una solicitud o enlace. El botón de
+  actualizar sólo relee la vista/catálogo/contrato. No hay temporizadores ni polling.
+  No se aceptan términos, hacen pagos ni llaman proveedores en esta implementación.
+- Consumidores: Mi cuenta y API SaaS/proxy compatibles, a cargo del padre. API y
+  política de cancelación deben publicarse antes de usar la nueva capacidad. Sin
+  SQL/migraciones, dependencias, cambios de permisos, POS o Cripton Control.
+- Nuevo contracts/api-features.json, schema1/apiFeatures, declara las capacidades
+  previas de trial/elección/contrato pagado y subscriptions.trial-payment-cancellation.v1.
+  No existía un archivo equivalente en esta web. Se prueba el marcador exacto y
+  la conservación de los requisitos previos. El empaquetador/publicador está en
+  el padre y todavía declara una lista fija: debe trasladar estos apiFeatures al
+  BUILD-MANIFEST del artefacto y exigirlos mediante su gate de publicación. Añadir
+  el JSON a la fuente por sí solo no modifica ese empaquetador ni publica la web.
+- Coordinación web: `sync:check` no existe y el common-dir web no tiene checker;
+  la guía RELEASE_PUBLICATION_2026-11-29 exige revisar remotos/ancestry/CROSS y
+  excluye aplicar el checker SaaS a esta historia independiente. Fetch completado;
+  origin/develop sólo traía cfb20aa (merge sin cambio de árbol), incorporado por
+  fast-forward desde975a74e. Los logs previos sin seguimiento en artifacts/ se
+  conservaron. Tras la aclaración del usuario se creó
+  `codex/trial-checkout-cancellation-web-20261201`, conservando los cambios. Fetch
+  repetido: HEAD y origin/develop alineados en cfb20aa, sin entrantes. No se crea
+  commit ni push propio.
+- Evidencia local Windows, Node26.13.1 (cumple engines>=22.13):531/531 pruebas
+  enfocadas de cuenta/contrato/payment-source y979/979 `npm run test:web` con perfil
+  staging; `npm run check`:100 archivos,0 errores/advertencias/hints;
+  `npm run build`:38 páginas staging; `git diff --check` aprobado. Logs ignorados
+  `.logs/trial-cancellation-{focused-tests,full-tests,check,build}.log`.
+  Los tests ejecutan controladores reales con DOM/HTTP sintéticos: payload/headers,
+  idempotencia, espera/revisión/fechas, fallos,401, contrato real invalidado y
+  reconsultado, bloqueo de formulario abierto, scopes con mismo token, carreras,
+  legado y guardas de handlers. No se usó navegador, aceptación/pago real o deploy.
+  Ajuste final con Node24.22.3:534/534 pruebas enfocadas de los mismos controladores;
+  Astro check100 archivos sin errores/advertencias/hints y build staging38 páginas.
+  Logs .logs/trial-cancellation-node24-{focused-tests,check,build}.log. No se repite
+  la suite completa tras este ajuste UX/defensa/metadatos. El padre informa1091 pruebas
+  API y cuatro flujos SQL nativos aislados, incluida confirmación sintética del
+  proveedor; esto no acredita ausencia remota real de pagos. Quedan empaquetado,
+  gate/publicación, proxy y recorrido integrado/confirmación real para el padre.
+
 ## 2026-11-30 — Recuperar el rechazo sin otro contrato inicial
 
 - Cuando GET de suscripción y recuperación coinciden en una renovación
