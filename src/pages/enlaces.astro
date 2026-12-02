@@ -27,14 +27,21 @@ const socialProfiles = [
   <body>
     <main class="hub" aria-labelledby="hub-title">
       <header class="intro">
-        <img
-          class="logo"
-          src="/brand/v1.0/cripton_horizontal_color_v1.0.svg"
-          alt=""
-          width="1517"
-          height="409"
-        />
-        <h1 id="hub-title">Conoce Cripton POS</h1>
+        <picture class="brand-mark">
+          <source
+            media="(max-width: 319px)"
+            srcset="/brand/v1.0/cripton_nombre_color_v1.0.svg"
+            width="1082"
+            height="307"
+          />
+          <img
+            src="/brand/v1.0/cripton_vertical_color_v1.0.svg"
+            alt="Cripton"
+            width="1082"
+            height="1048"
+          />
+        </picture>
+        <h1 id="hub-title">El POS para tu comercio</h1>
         <p>Ventas, caja e inventario para comercios en Colombia.</p>
       </header>
 
@@ -91,7 +98,8 @@ const socialProfiles = [
     min-height: 100svh;
     border-top: 4px solid var(--gold);
     background: var(--white);
-    padding: clamp(24px, 6vw, 56px) clamp(16px, 4vw, 32px) 32px;
+    padding: clamp(14px, 3vw, 30px) clamp(16px, 4vw, 32px) 32px;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   }
 
   .hub {
@@ -104,16 +112,22 @@ const socialProfiles = [
     text-align: center;
   }
 
-  .logo {
+  .brand-mark {
     display: block;
-    width: min(68%, 192px);
+    width: min(100%, 260px);
+    margin: 0 auto 12px;
+  }
+
+  .brand-mark img {
+    display: block;
+    width: 100%;
     height: auto;
-    margin: 0 auto 18px;
   }
 
   .intro h1 {
     margin: 0;
-    font-size: clamp(1.9rem, 6vw, 2.6rem);
+    font-size: clamp(1.75rem, 6vw, 2.5rem);
+    font-weight: 700;
     line-height: 1.08;
   }
 
@@ -157,13 +171,17 @@ const socialProfiles = [
     color: var(--white);
   }
   .tile-primary:hover { border-color: transparent; background: var(--green-2); }
-  .tile-primary small { color: #e0f1f4; }
+  .tile-primary small { color: var(--white); }
   .tile-primary .arrow { color: var(--gold); }
 
-  .tile-contact { border-color: #c2dde3; background: var(--mint); }
+  .tile-contact { background: var(--mint); }
   .social { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
   .social h2 { margin: 0 0 10px; font-size: 1rem; }
   .social-tile { min-height: 52px; background: var(--paper); }
+
+  @media (max-width: 319px) {
+    .brand-mark { width: min(100%, 152px); }
+  }
 
   @media (min-width: 375px) {
     .product-links, .social .link-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
