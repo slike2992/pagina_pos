@@ -1,5 +1,13 @@
 # Cambios transversales de la web comercial
 
+## 2026-12-10 — Catálogo compartible en todos los planes, sólo staging
+
+PlanCard y la comparación publicitan «Catálogo de productos para compartir» en
+los seis planes. Sin cambios de precios, cupos, CTA, contratos o permisos.
+Se conserva la versión a233b24 que sirve staging, incluida la ruta bio.
+Astro check102 sin incidencias; build QA y1018 pruebas aprobadas.
+No se modifica producción, POS ni Control desde este repositorio.
+
 ## 2026-12-02 — Enlace corto para perfiles de Cripton
 
 - `/bio/` reúne los accesos a la web, los planes, el registro y las redes
@@ -1218,3 +1226,4 @@ equivale a aceptación integrada de staging.
   navegación HTTPS y recepción de correos se documentan en el informe integrado
   del POS; esta entrada no acredita esas comprobaciones todavía.
 - Cambios ajenos de Brand y pago/demo preservados fuera de este bloque.
+
