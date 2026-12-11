@@ -42,7 +42,7 @@ const capacities = [
   <dl class="plan-capacities">
     {capacities.map(capacity => <div><dt class="sr-only">{capacity.name}</dt><dd><svg viewBox="0 0 24 24" aria-hidden="true">{capacity.paths.map(path => <path d={path} />)}</svg><span>{capacity.value}</span></dd></div>)}
   </dl>
-  <ul class="check-list plan-preview">{previewFeatures.map(feature => <li>{feature}</li>)}</ul>
+  <ul class="check-list plan-preview">{previewFeatures.map(feature => <li>{feature}</li>)}<li>Catálogo de productos para compartir</li></ul>
   <div class="plan-actions">
     {plan.highlighted && <a class="button plan-button primary" href={`/registro?plan=${plan.code}`} data-track="signup" data-track-location="plan" data-track-plan={plan.code} aria-label={plan.cta}>Probar gratis 15 días<span aria-hidden="true">→</span></a>}
     <details class="plan-details">

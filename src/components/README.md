@@ -55,3 +55,6 @@ plan. El botón visible dice «Probar gratis 15 días»; su nombre accesible ide
 la oferta. Profesional tiene el énfasis y el rótulo comercial solicitado por el
 propietario, «Más vendida», sin añadir cifras, reseñas ni datos estructurados de
 popularidad. Precios y capacidades proceden del catálogo existente de la portada.
+
+
+PlanCard muestra «Catálogo de productos para compartir» como característica común visible en las seis tarjetas, con y sin electrónica. La comparación de planes conserva la misma inclusión. No modifica precios, cupos, registro ni habilitaciones del POS.
