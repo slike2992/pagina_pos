@@ -79,6 +79,22 @@ test('sitemap is exact and previews cannot advertise an indexable release', asyn
   assert.doesNotMatch(robots, /^Disallow:\s*\S/m);
 });
 
+test('the previous social links URL forwards to the fixed first-party /bio/ page', async () => {
+  const [legacy, bio] = await Promise.all([rendered('/enlaces/'), rendered('/bio/')]);
+  assert.deepEqual(tags(legacy, 'meta').filter(tag => tag['http-equiv'] === 'refresh').map(tag => tag.content), ['0; url=/bio/']);
+  assert.deepEqual(tags(legacy, 'a').map(tag => tag.href), ['/bio/']);
+  assert.equal(tags(bio, 'meta').find(tag => tag.name === 'robots').content, 'noindex, follow');
+  assert.doesNotMatch(legacy + bio, /<(?:script|iframe|form)\b/i);
+  assert.deepEqual(tags(bio, 'a').map(tag => tag.href), [
+    'https://www.tiktok.com/@cripton.colombia',
+    'https://www.instagram.com/cripton.colombia/',
+    'https://www.youtube.com/@cripton.colombia',
+    'https://www.facebook.com/cripton.col/',
+    'https://x.com/criptoncolombia',
+    '/', '/registro/', '/#planes', 'https://wa.me/573124433217',
+  ]);
+});
+
 test('rendered navigation, assets and fragment targets resolve within the release', async () => {
   const all = await pages();
   const htmlByPath = new Map(await Promise.all(all.map(async file => [file.slice(output.length).replace(/index\.html$/, ''), await read(file)])));
