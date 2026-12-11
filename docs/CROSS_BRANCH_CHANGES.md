@@ -6,7 +6,7 @@ PlanCard y la comparación publicitan «Catálogo de productos para compartir» 
 los seis planes. Sin cambios de precios, cupos, CTA, contratos o permisos.
 Se conserva la versión a233b24 que sirve staging, incluida la ruta bio.
 Astro check102 sin incidencias; build QA y1018 pruebas aprobadas.
-No se modifica producción, POS ni Control desde este repositorio.
+Publicado en staging desde8ae4913. Codex confirmó las seis tarjetas y la comparación; detalles y vista393px conservados. No se modifica producción, POS ni Control desde este repositorio.
 
 ## 2026-12-02 — Enlace corto para perfiles de Cripton
 
